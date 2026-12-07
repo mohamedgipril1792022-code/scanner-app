@@ -14,7 +14,7 @@ import org.opencv.core.Point
 import kotlin.math.hypot
 
 class EditActivity : AppCompatActivity() {
-    private var id = 0L
+    private var pageId = 0L
     private lateinit var result: ImageView
     private lateinit var corners: CornerView
     private lateinit var viewBar: LinearLayout
@@ -25,7 +25,7 @@ class EditActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PageStore.init(this)
-        id = intent.getLongExtra("id", 0L)
+        pageId = intent.getLongExtra("id", 0L)
         val d = { v: Int -> Ui.dp(this, v) }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF111827.toInt()); layoutDirection = View.LAYOUT_DIRECTION_RTL }
 
@@ -40,11 +40,11 @@ class EditActivity : AppCompatActivity() {
 
         viewBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(6), d(6), d(6), d(10)) }
         viewBar.addView(Ui.bigButton(this, "✂ تعديل الأركان", Ui.NAVY, 15f).apply { setOnClickListener { startEdit() } }, Ui.lp(0, d(56), 1.4f, d(4)))
-        viewBar.addView(Ui.bigButton(this, "⟳ تدوير", Ui.GRAY, 15f).apply { setOnClickListener { PageStore.rotate(id); showResult() } }, Ui.lp(0, d(56), 1f, d(4)))
+        viewBar.addView(Ui.bigButton(this, "⟳ تدوير", Ui.GRAY, 15f).apply { setOnClickListener { PageStore.rotate(pageId); showResult() } }, Ui.lp(0, d(56), 1f, d(4)))
         viewBar.addView(Ui.bigButton(this, "حذف", Ui.RED, 15f).apply {
             setOnClickListener {
                 AlertDialog.Builder(this@EditActivity).setMessage("تمسح الصفحة دي؟")
-                    .setPositiveButton("امسح") { _, _ -> PageStore.delete(id); finish() }
+                    .setPositiveButton("امسح") { _, _ -> PageStore.delete(pageId); finish() }
                     .setNegativeButton("لأ", null).show()
             }
         }, Ui.lp(0, d(56), 0.8f, d(4)))
@@ -53,12 +53,12 @@ class EditActivity : AppCompatActivity() {
         editBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(6), d(6), d(6), d(10)); visibility = View.GONE }
         editBar.addView(Ui.bigButton(this, "✔ تطبيق", Ui.GREEN, 16f).apply {
             setOnClickListener {
-                PageStore.enqueue(id, corners.quad.map { Point(it.x.toDouble(), it.y.toDouble()) }.toTypedArray())
+                PageStore.enqueue(pageId, corners.quad.map { Point(it.x.toDouble(), it.y.toDouble()) }.toTypedArray())
                 endEdit()
             }
         }, Ui.lp(0, d(56), 1.3f, d(4)))
         editBar.addView(Ui.bigButton(this, "تلقائي", Ui.NAVY, 15f).apply {
-            setOnClickListener { PageStore.enqueue(id, null); endEdit() }
+            setOnClickListener { PageStore.enqueue(pageId, null); endEdit() }
         }, Ui.lp(0, d(56), 1f, d(4)))
         editBar.addView(Ui.bigButton(this, "إلغاء", Ui.GRAY, 15f).apply { setOnClickListener { endEdit() } }, Ui.lp(0, d(56), 1f, d(4)))
         root.addView(editBar, Ui.lp(-1, -2))
@@ -70,11 +70,11 @@ class EditActivity : AppCompatActivity() {
     override fun onPause() { super.onPause(); PageStore.removeListener(listener) }
 
     private fun showResult() {
-        if (!PageStore.pages.contains(id)) { finish(); return }
-        val st = PageStore.state(id)
+        if (!PageStore.pages.contains(pageId)) { finish(); return }
+        val st = PageStore.state(pageId)
         busy.visibility = if (st == PageStore.PROCESSING) View.VISIBLE else View.GONE
         if (corners.visibility == View.VISIBLE) return
-        val f = PageStore.scan(id)
+        val f = PageStore.scan(pageId)
         if (st == PageStore.DONE && f.exists()) {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(f.path, o)
@@ -88,11 +88,11 @@ class EditActivity : AppCompatActivity() {
     }
 
     private fun startEdit() {
-        if (PageStore.state(id) == PageStore.PROCESSING) {
+        if (PageStore.state(pageId) == PageStore.PROCESSING) {
             Toast.makeText(this, "استنى ثانية لحد ما يخلّص", Toast.LENGTH_SHORT).show(); return
         }
-        val bmp = try { Processor.loadOriented(PageStore.orig(id), 1600) } catch (e: Exception) { return }
-        val q = PageStore.quad(id)
+        val bmp = try { Processor.loadOriented(PageStore.orig(pageId), 1600) } catch (e: Exception) { return }
+        val q = PageStore.quad(pageId)
         corners.setImage(bmp, q?.map { PointF(it.x.toFloat(), it.y.toFloat()) }
             ?: listOf(PointF(.05f, .05f), PointF(.95f, .05f), PointF(.95f, .95f), PointF(.05f, .95f)))
         corners.visibility = View.VISIBLE; result.visibility = View.GONE

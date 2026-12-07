@@ -52,14 +52,30 @@ object Processor {
     fun detect(bmp: Bitmap): Array<Point> {
         val full = arrayOf(Point(0.0, 0.0), Point(1.0, 0.0), Point(1.0, 1.0), Point(0.0, 1.0))
         return try {
-            val m320 = seg.mask(bmp)
             val sc = 900.0 / max(bmp.width, bmp.height)
             val ww = (bmp.width * sc).toInt(); val wh = (bmp.height * sc).toInt()
-            val m = Mat(); Imgproc.resize(m320, m, Size(ww.toDouble(), wh.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
-            val unsure = Mat(); Core.inRange(m, Scalar(31.0), Scalar(219.0), unsure)
-            if (Core.countNonZero(unsure).toDouble() / (ww * wh) > 0.1) return full
-            val q = fitQuad(m) ?: return full
-            Array(4) { Point(q[it].x / ww, q[it].y / wh) }
+            var q: Array<Point>? = null
+            try {
+                val m320 = seg.mask(bmp)
+                val m = Mat(); Imgproc.resize(m320, m, Size(ww.toDouble(), wh.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
+                val unsure = Mat(); Core.inRange(m, Scalar(31.0), Scalar(219.0), unsure)
+                if (Core.countNonZero(unsure).toDouble() / (ww * wh) < 0.1) {
+                    val b = Mat(); Imgproc.threshold(m, b, 127.0, 255.0, Imgproc.THRESH_BINARY)
+                    q = fitQuad(b)
+                }
+            } catch (e: Throwable) { }
+            if (q == null) {
+                // الورقة مالية الكادر: نفصل الورق الأبيض عن الخلفية الأغمق
+                val small = Bitmap.createScaledBitmap(bmp, ww, wh, true)
+                val rgba = Mat(); Utils.bitmapToMat(small, rgba); small.recycle()
+                val g = Mat(); Imgproc.cvtColor(rgba, g, Imgproc.COLOR_RGBA2GRAY)
+                Imgproc.morphologyEx(g, g, Imgproc.MORPH_CLOSE, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(15.0, 15.0)))
+                Imgproc.GaussianBlur(g, g, Size(5.0, 5.0), 0.0)
+                val b = Mat(); Imgproc.threshold(g, b, 0.0, 255.0, Imgproc.THRESH_BINARY + Imgproc.THRESH_OTSU)
+                Imgproc.morphologyEx(b, b, Imgproc.MORPH_OPEN, Mat.ones(9, 9, CvType.CV_8U))
+                q = fitQuad(b)
+            }
+            if (q == null) full else Array(4) { Point(q[it].x / ww, q[it].y / wh) }
         } catch (e: Throwable) { full }
     }
 
@@ -79,21 +95,13 @@ object Processor {
 
     private fun fitQuad(m: Mat): Array<Point>? {
         val h = m.rows(); val w = m.cols()
-        val b = Mat(); Imgproc.threshold(m, b, 127.0, 255.0, Imgproc.THRESH_BINARY)
         val cs = ArrayList<MatOfPoint>()
-        Imgproc.findContours(b, cs, Mat(), Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_NONE)
+        Imgproc.findContours(m.clone(), cs, Mat(), Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_NONE)
         if (cs.isEmpty()) return null
         val c = cs.maxBy { Imgproc.contourArea(it) }
         val area = Imgproc.contourArea(c)
         if (area < 0.15 * h * w) return null
         val pts = c.toArray()
-        val mg = 0.02; val n = pts.size.toDouble()
-        val touch = listOf(
-            pts.count { it.x < w * mg } / n > .1, pts.count { it.x > w * (1 - mg) } / n > .1,
-            pts.count { it.y < h * mg } / n > .1, pts.count { it.y > h * (1 - mg) } / n > .1
-        ).count { it }
-        if (touch >= 3 || area > 0.85 * h * w) return null
-
         val hi = MatOfInt(); Imgproc.convexHull(c, hi)
         val hull = MatOfPoint2f(*hi.toArray().map { pts[it] }.toTypedArray())
         val peri = Imgproc.arcLength(hull, true)
@@ -127,7 +135,7 @@ object Processor {
         val qi = MatOfPoint(*qq.map { Point(Math.round(it.x).toDouble(), Math.round(it.y).toDouble()) }.toTypedArray())
         if (!Imgproc.isContourConvex(qi)) return q
         if (Imgproc.contourArea(MatOfPoint2f(*qq.toTypedArray())) > 1.3 * Imgproc.contourArea(MatOfPoint2f(*q))) return q
-        return order(qq)
+        return order(qq.map { Point(it.x.coerceIn(0.0, w.toDouble()), it.y.coerceIn(0.0, h.toDouble())) })
     }
 
     // ---------- مطّ لمستطيل ----------
@@ -153,18 +161,19 @@ object Processor {
         val g = Mat(); Imgproc.resize(g0, g, Size(), s, s, if (s > 1) Imgproc.INTER_CUBIC else Imgproc.INTER_AREA)
         val sm = Mat(); Imgproc.resize(g, sm, Size(), 0.25, 0.25, Imgproc.INTER_AREA)
         val bg = Mat()
-        Imgproc.dilate(sm, bg, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(15.0, 15.0)))
-        Imgproc.medianBlur(bg, bg, 21)
-        Imgproc.GaussianBlur(bg, bg, Size(0.0, 0.0), 5.0)
+        // الخلفية تتقاس محليًا علشان ظل الإيد أو الموبايل يتشال من غير بقع
+        Imgproc.morphologyEx(sm, bg, Imgproc.MORPH_CLOSE, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(9.0, 9.0)))
+        Imgproc.medianBlur(bg, bg, 7)
+        Imgproc.GaussianBlur(bg, bg, Size(0.0, 0.0), 1.5)
         Imgproc.resize(bg, bg, g.size(), 0.0, 0.0, Imgproc.INTER_CUBIC)
         val n = Mat(); Core.divide(g, bg, n, 255.0)
         val f = Mat(); n.convertTo(f, CvType.CV_32F, 1.0 / 255)
-        Core.subtract(f, Scalar(0.25), f); Core.multiply(f, Scalar(1.0 / 0.63), f)
+        Core.subtract(f, Scalar(0.30), f); Core.multiply(f, Scalar(1.0 / 0.60), f)
         Core.max(f, Scalar(0.0), f); Core.min(f, Scalar(1.0), f)
-        Core.pow(f, 1.8, f)
+        Core.pow(f, 1.4, f)
         val out = Mat(); f.convertTo(out, CvType.CV_8U, 255.0)
         val bl = Mat(); Imgproc.GaussianBlur(out, bl, Size(0.0, 0.0), 1.0)
-        Core.addWeighted(out, 1.6, bl, -0.6, 0.0, out)
+        Core.addWeighted(out, 1.35, bl, -0.35, 0.0, out)
         return out
     }
 

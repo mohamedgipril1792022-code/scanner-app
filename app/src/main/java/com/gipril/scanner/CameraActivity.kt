@@ -1,0 +1,118 @@
+package com.gipril.scanner
+
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.widget.*
+import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.*
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
+
+/** تصوير متتالي: كل صورة بتدخل طابور التحسين في الخلفية فورًا وأنت تكمّل تصوير */
+class CameraActivity : AppCompatActivity() {
+    private var capture: ImageCapture? = null
+    private var camera: Camera? = null
+    private var count = 0
+    private var flashOn = false
+    private var busy = false
+    private lateinit var done: Button
+    private lateinit var thumb: ImageView
+    private lateinit var flashOverlay: View
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        PageStore.init(this)
+        val d = { v: Int -> Ui.dp(this, v) }
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_CENTER }
+        root.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        flashOverlay = View(this).apply { setBackgroundColor(Color.WHITE); alpha = 0f }
+        root.addView(flashOverlay, FrameLayout.LayoutParams(-1, -1))
+
+        // أعلى: فلاش + تم
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(12), d(12), d(12), d(12)) }
+        val flash = Ui.bigButton(this, "⚡ فلاش: لأ", 0x88000000.toInt(), 15f)
+        flash.setOnClickListener {
+            flashOn = !flashOn
+            camera?.cameraControl?.enableTorch(flashOn)
+            flash.text = if (flashOn) "⚡ فلاش: أيوه" else "⚡ فلاش: لأ"
+        }
+        top.addView(flash, Ui.lp(-2, d(48)))
+        top.addView(View(this), Ui.lp(0, 1, 1f))
+        done = Ui.bigButton(this, "تم", Ui.GREEN, 17f)
+        done.setOnClickListener { finish() }
+        top.addView(done, Ui.lp(-2, d(48)))
+        root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+
+        // أسفل: آخر صورة + زر التصوير
+        val bottom = FrameLayout(this).apply { setPadding(d(20), d(16), d(20), d(28)) }
+        thumb = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = GradientDrawable().apply { setStroke(d(2), Color.WHITE); cornerRadius = d(6).toFloat() }
+            setPadding(d(2), d(2), d(2), d(2))
+            setOnClickListener { finish() }
+        }
+        bottom.addView(thumb, FrameLayout.LayoutParams(d(60), d(80), Gravity.CENTER_VERTICAL or Gravity.START))
+        val shutter = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(d(6), 0xFF9CA3AF.toInt())
+            }
+            setOnClickListener { take() }
+        }
+        bottom.addView(shutter, FrameLayout.LayoutParams(d(84), d(84), Gravity.CENTER))
+        root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+
+        val hint = TextView(this).apply {
+            text = "خلي الورقة كلها جوه الكادر"; setTextColor(Color.WHITE); textSize = 14f
+            setShadowLayer(4f, 0f, 0f, Color.BLACK); gravity = Gravity.CENTER
+        }
+        root.addView(hint, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = d(140) })
+
+        setContentView(root)
+        updateDone()
+
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            val provider = future.get()
+            val pv = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
+            capture = ImageCapture.Builder()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                .setTargetRotation(windowManager.defaultDisplay.rotation)
+                .build()
+            provider.unbindAll()
+            camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pv, capture)
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun take() {
+        val cap = capture ?: return
+        if (busy) return
+        busy = true
+        flashOverlay.animate().cancel(); flashOverlay.alpha = 0.7f
+        flashOverlay.animate().alpha(0f).setDuration(250).start()
+        val (id, file) = PageStore.newOrigFile()
+        cap.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(), ContextCompat.getMainExecutor(this),
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(r: ImageCapture.OutputFileResults) {
+                    busy = false; count++
+                    PageStore.added(id)
+                    updateDone()
+                    try { thumb.setImageBitmap(Processor.loadOriented(file, 200)) } catch (_: Exception) {}
+                }
+                override fun onError(e: ImageCaptureException) {
+                    busy = false
+                    Toast.makeText(this@CameraActivity, "حصلت مشكلة في التصوير، جرّب تاني", Toast.LENGTH_SHORT).show()
+                }
+            })
+    }
+
+    private fun updateDone() {
+        done.text = if (count == 0) "رجوع" else Ui.ar("تم ($count)")
+        done.typeface = Typeface.DEFAULT_BOLD
+    }
+}

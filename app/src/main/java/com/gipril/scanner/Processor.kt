@@ -1,0 +1,321 @@
+package com.gipril.scanner
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import androidx.exifinterface.media.ExifInterface
+import org.opencv.android.Utils
+import org.opencv.core.*
+import org.opencv.imgcodecs.Imgcodecs
+import org.opencv.imgproc.Imgproc
+import java.io.File
+import java.util.Random
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.sqrt
+
+/**
+ * خطوات المعالجة (نفس اللي اتجربت على صورك):
+ * 1) نموذج ذكاء اصطناعي يحدد الورقة  2) تحديد الأربع أركان بخطوط مستقيمة
+ * 3) مطّ الورقة لمستطيل  4) تبييض الخلفية وتسويد الكلام  5) تعديل الميل المتبقي من السطور
+ */
+object Processor {
+    lateinit var seg: Segmenter
+
+    // ---------- تحميل الصورة بالاتجاه الصحيح ----------
+    fun loadOriented(f: File, maxSide: Int = 2400): Bitmap {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, o)
+        var sample = 1
+        while (max(o.outWidth, o.outHeight) / (sample * 2) >= maxSide) sample *= 2
+        val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply {
+            inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888
+        })
+        val rot = when (ExifInterface(f.path).getAttributeInt(
+            ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+        var out = bmp
+        val sc = maxSide.toFloat() / max(bmp.width, bmp.height)
+        if (rot != 0f || sc < 1f) {
+            val m = Matrix(); if (sc < 1f) m.postScale(sc, sc); m.postRotate(rot)
+            out = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            if (out !== bmp) bmp.recycle()
+        }
+        return out
+    }
+
+    // ---------- اكتشاف الأركان (نِسَب 0..1) ----------
+    fun detect(bmp: Bitmap): Array<Point> {
+        val full = arrayOf(Point(0.0, 0.0), Point(1.0, 0.0), Point(1.0, 1.0), Point(0.0, 1.0))
+        return try {
+            val m320 = seg.mask(bmp)
+            val sc = 900.0 / max(bmp.width, bmp.height)
+            val ww = (bmp.width * sc).toInt(); val wh = (bmp.height * sc).toInt()
+            val m = Mat(); Imgproc.resize(m320, m, Size(ww.toDouble(), wh.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
+            val unsure = Mat(); Core.inRange(m, Scalar(31.0), Scalar(219.0), unsure)
+            if (Core.countNonZero(unsure).toDouble() / (ww * wh) > 0.1) return full
+            val q = fitQuad(m) ?: return full
+            Array(4) { Point(q[it].x / ww, q[it].y / wh) }
+        } catch (e: Throwable) { full }
+    }
+
+    fun order(p: List<Point>): Array<Point> {
+        val tl = p.minBy { it.x + it.y }; val br = p.maxBy { it.x + it.y }
+        val tr = p.minBy { it.y - it.x }; val bl = p.maxBy { it.y - it.x }
+        return arrayOf(tl, tr, br, bl)
+    }
+
+    private fun inter(l1: DoubleArray, l2: DoubleArray): Point? {
+        val det = l1[0] * (-l2[1]) - (-l2[0]) * l1[1]
+        if (abs(det) < 1e-9) return null
+        val bx = l2[2] - l1[2]; val by = l2[3] - l1[3]
+        val t = (bx * (-l2[1]) - (-l2[0]) * by) / det
+        return Point(l1[2] + t * l1[0], l1[3] + t * l1[1])
+    }
+
+    private fun fitQuad(m: Mat): Array<Point>? {
+        val h = m.rows(); val w = m.cols()
+        val b = Mat(); Imgproc.threshold(m, b, 127.0, 255.0, Imgproc.THRESH_BINARY)
+        val cs = ArrayList<MatOfPoint>()
+        Imgproc.findContours(b, cs, Mat(), Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_NONE)
+        if (cs.isEmpty()) return null
+        val c = cs.maxBy { Imgproc.contourArea(it) }
+        val area = Imgproc.contourArea(c)
+        if (area < 0.15 * h * w) return null
+        val pts = c.toArray()
+        val mg = 0.02; val n = pts.size.toDouble()
+        val touch = listOf(
+            pts.count { it.x < w * mg } / n > .1, pts.count { it.x > w * (1 - mg) } / n > .1,
+            pts.count { it.y < h * mg } / n > .1, pts.count { it.y > h * (1 - mg) } / n > .1
+        ).count { it }
+        if (touch >= 3 || area > 0.85 * h * w) return null
+
+        val hi = MatOfInt(); Imgproc.convexHull(c, hi)
+        val hull = MatOfPoint2f(*hi.toArray().map { pts[it] }.toTypedArray())
+        val peri = Imgproc.arcLength(hull, true)
+        var ap: Array<Point>? = null
+        for (i in 0 until 30) {
+            val eps = 0.01 + i * (0.09 / 29)
+            val out = MatOfPoint2f(); Imgproc.approxPolyDP(hull, out, eps * peri, true)
+            if (out.rows() == 4) { ap = out.toArray(); break }
+        }
+        if (ap == null) return null
+        val q = order(ap.toList())
+
+        // كل ضلع = خط مستقيم يتفصّل على نقط الحافة (يتجاهل انحناء الأركان)
+        val lines = ArrayList<DoubleArray>()
+        for (k in 0 until 4) {
+            val p = q[k]; val r = q[(k + 1) % 4]
+            val dx = r.x - p.x; val dy = r.y - p.y; val len = sqrt(dx * dx + dy * dy)
+            val ux = dx / len; val uy = dy / len; val nx = -uy; val ny = ux
+            val sel = pts.filter {
+                val rx = it.x - p.x; val ry = it.y - p.y
+                val t = (rx * ux + ry * uy) / len; val d = abs(rx * nx + ry * ny)
+                t > 0.15 && t < 0.85 && d < 0.03 * len + 4
+            }
+            if (sel.size < 20) { lines.add(doubleArrayOf(ux, uy, p.x, p.y)); continue }
+            val line = Mat()
+            Imgproc.fitLine(MatOfPoint2f(*sel.toTypedArray()), line, Imgproc.DIST_HUBER, 0.0, 0.01, 0.01)
+            lines.add(doubleArrayOf(line.get(0, 0)[0], line.get(1, 0)[0], line.get(2, 0)[0], line.get(3, 0)[0]))
+        }
+        val qq = ArrayList<Point>()
+        for (k in 0 until 4) qq.add(inter(lines[(k + 3) % 4], lines[k]) ?: return q)
+        val qi = MatOfPoint(*qq.map { Point(Math.round(it.x).toDouble(), Math.round(it.y).toDouble()) }.toTypedArray())
+        if (!Imgproc.isContourConvex(qi)) return q
+        if (Imgproc.contourArea(MatOfPoint2f(*qq.toTypedArray())) > 1.3 * Imgproc.contourArea(MatOfPoint2f(*q))) return q
+        return order(qq)
+    }
+
+    // ---------- مطّ لمستطيل ----------
+    private fun dist(a: Point, b: Point) = sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
+
+    fun warp(img: Mat, q: Array<Point>): Mat {
+        val (tl, tr, br, bl) = q
+        val w = max(dist(tr, tl), dist(br, bl)).toInt()
+        var h = max(dist(bl, tl), dist(br, tr)).toInt()
+        if (abs(h.toDouble() / w - 1.414) < 0.18) h = (w * 1.414).toInt()   // مقاس A4
+        val src = MatOfPoint2f(tl, tr, br, bl)
+        val dst = MatOfPoint2f(Point(0.0, 0.0), Point(w.toDouble(), 0.0), Point(w.toDouble(), h.toDouble()), Point(0.0, h.toDouble()))
+        val mtx = Imgproc.getPerspectiveTransform(src, dst)
+        val out = Mat()
+        Imgproc.warpPerspective(img, out, mtx, Size(w.toDouble(), h.toDouble()), Imgproc.INTER_CUBIC, Core.BORDER_REPLICATE)
+        return out
+    }
+
+    // ---------- تبييض الخلفية وتسويد الكلام ----------
+    fun enhance(rgba: Mat, targetW: Int = 1800): Mat {
+        val g0 = Mat(); Imgproc.cvtColor(rgba, g0, Imgproc.COLOR_RGBA2GRAY)
+        val s = targetW.toDouble() / g0.cols()
+        val g = Mat(); Imgproc.resize(g0, g, Size(), s, s, if (s > 1) Imgproc.INTER_CUBIC else Imgproc.INTER_AREA)
+        val sm = Mat(); Imgproc.resize(g, sm, Size(), 0.25, 0.25, Imgproc.INTER_AREA)
+        val bg = Mat()
+        Imgproc.dilate(sm, bg, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(15.0, 15.0)))
+        Imgproc.medianBlur(bg, bg, 21)
+        Imgproc.GaussianBlur(bg, bg, Size(0.0, 0.0), 5.0)
+        Imgproc.resize(bg, bg, g.size(), 0.0, 0.0, Imgproc.INTER_CUBIC)
+        val n = Mat(); Core.divide(g, bg, n, 255.0)
+        val f = Mat(); n.convertTo(f, CvType.CV_32F, 1.0 / 255)
+        Core.subtract(f, Scalar(0.25), f); Core.multiply(f, Scalar(1.0 / 0.63), f)
+        Core.max(f, Scalar(0.0), f); Core.min(f, Scalar(1.0), f)
+        Core.pow(f, 1.8, f)
+        val out = Mat(); f.convertTo(out, CvType.CV_8U, 255.0)
+        val bl = Mat(); Imgproc.GaussianBlur(out, bl, Size(0.0, 0.0), 1.0)
+        Core.addWeighted(out, 1.6, bl, -0.6, 0.0, out)
+        return out
+    }
+
+    fun trim(g: Mat, frac: Double): Mat {
+        val dy = (g.rows() * frac).toInt(); val dx = (g.cols() * frac).toInt()
+        return g.submat(dy, g.rows() - dy, dx, g.cols() - dx).clone()
+    }
+
+    // ---------- تعديل الميل من السطور ----------
+    fun deskew(gray: Mat, maxDeg: Double = 15.0): Mat {
+        val s = 600.0 / gray.cols()
+        val g = Mat(); Imgproc.resize(gray, g, Size(), s, s, Imgproc.INTER_AREA)
+        val ink = Mat()
+        Imgproc.adaptiveThreshold(g, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
+        val c = Point(ink.cols() / 2.0, ink.rows() / 2.0)
+        var best = -1.0; var bestA = 0.0
+        val r = Mat(); val sums = Mat()
+        var a = -maxDeg
+        while (a <= maxDeg + 1e-6) {
+            Imgproc.warpAffine(ink, r, Imgproc.getRotationMatrix2D(c, a, 1.0), ink.size())
+            Core.reduce(r, sums, 1, Core.REDUCE_SUM, CvType.CV_64F)
+            val mean = MatOfDouble(); val sd = MatOfDouble(); Core.meanStdDev(sums, mean, sd)
+            val v = sd.get(0, 0)[0]
+            if (v > best) { best = v; bestA = a }
+            a += 0.25
+        }
+        if (abs(bestA) < 0.2) return gray
+        val out = Mat()
+        Imgproc.warpAffine(gray, out, Imgproc.getRotationMatrix2D(Point(gray.cols() / 2.0, gray.rows() / 2.0), bestA, 1.0),
+            gray.size(), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        return out
+    }
+
+    private class Fit(val a: Double, val b: Double, val n: Int)
+
+    private fun robustLin(x: DoubleArray, y: DoubleArray, thr: Double): Fit {
+        val n = x.size
+        if (n < 3) return Fit(0.0, 0.0, 0)
+        val rnd = Random(0)
+        var best: BooleanArray? = null; var bestN = -1
+        repeat(300) {
+            val i = rnd.nextInt(n); var j = rnd.nextInt(n); if (j == i) j = (i + 1) % n
+            if (abs(x[j] - x[i]) < 1e-3) return@repeat
+            val b = (y[j] - y[i]) / (x[j] - x[i]); val a = y[i] - b * x[i]
+            val inl = BooleanArray(n) { abs(y[it] - (a + b * x[it])) < thr }
+            val c = inl.count { it }
+            if (c > bestN) { bestN = c; best = inl }
+        }
+        val inl = best ?: return Fit(0.0, 0.0, 0)
+        // least squares on inliers
+        var sx = 0.0; var sy = 0.0; var sxx = 0.0; var sxy = 0.0; var k = 0
+        for (i in 0 until n) if (inl[i]) { sx += x[i]; sy += y[i]; sxx += x[i] * x[i]; sxy += x[i] * y[i]; k++ }
+        val den = k * sxx - sx * sx
+        if (k < 2 || abs(den) < 1e-9) return Fit(0.0, 0.0, 0)
+        val b = (k * sxy - sx * sy) / den; val a = (sy - b * sx) / k
+        return Fit(a, b, k)
+    }
+
+    private fun percentile(v: DoubleArray, p: Double): Double {
+        val s = v.sorted(); val pos = (s.size - 1) * p / 100.0
+        val lo = pos.toInt(); val hi = minOf(lo + 1, s.size - 1)
+        return s[lo] + (s[hi] - s[lo]) * (pos - lo)
+    }
+
+    fun straighten(gray: Mat): Mat? {
+        val w0 = gray.cols(); val h0 = gray.rows(); val s = 1000.0 / w0
+        val g = Mat(); Imgproc.resize(gray, g, Size(), s, s, Imgproc.INTER_AREA)
+        val wd = g.cols().toDouble(); val hd = g.rows().toDouble()
+        val ink = Mat()
+        Imgproc.adaptiveThreshold(g, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
+        val k = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(25.0, 1.0))
+        val blob = Mat()
+        Imgproc.morphologyEx(ink, blob, Imgproc.MORPH_CLOSE, k)
+        Imgproc.morphologyEx(blob, blob, Imgproc.MORPH_OPEN, k)
+        val cs = ArrayList<MatOfPoint>()
+        Imgproc.findContours(blob, cs, Mat(), Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_NONE)
+        val sl = ArrayList<Double>(); val cc = ArrayList<Double>(); val xl = ArrayList<Double>()
+        val xr = ArrayList<Double>(); val ww = ArrayList<Double>()
+        val line = Mat()
+        for (c in cs) {
+            val r = Imgproc.boundingRect(c)
+            if (r.width < 0.3 * wd || r.height > 0.06 * hd) continue
+            val p = c.toArray()
+            Imgproc.fitLine(MatOfPoint2f(*p), line, Imgproc.DIST_L2, 0.0, 0.01, 0.01)
+            val vx = line.get(0, 0)[0]; val vy = line.get(1, 0)[0]
+            val x0 = line.get(2, 0)[0]; val y0 = line.get(3, 0)[0]
+            if (abs(vx) < 1e-6 || abs(vy / vx) > 0.15) continue
+            val slope = vy / vx
+            sl.add(slope); cc.add(y0 - slope * x0)
+            xl.add(p.minOf { it.x }); xr.add(p.maxOf { it.x }); ww.add(r.width.toDouble())
+        }
+        if (sl.size < 5) return null
+        val ymid = DoubleArray(sl.size) { cc[it] + sl[it] * wd / 2 }
+        val f = robustLin(ymid, sl.toDoubleArray(), 0.012)
+        if (f.n < 4) return null
+        val ytop = percentile(ymid, 3.0); val ybot = percentile(ymid, 97.0)
+        val stop = f.a + f.b * ytop; val sbot = f.a + f.b * ybot
+        val maxW = ww.max()
+        val idx = ww.indices.filter { ww[it] > 0.6 * maxW }
+        val yl = DoubleArray(idx.size) { ymid[idx[it]] }
+        val fr = robustLin(yl, DoubleArray(idx.size) { xr[idx[it]] }, 6.0)
+        val fl = robustLin(yl, DoubleArray(idx.size) { xl[idx[it]] }, 6.0)
+        fun hy(yc: Double, s2: Double, x: Double) = yc + s2 * (x - wd / 2)
+        fun isect(yc: Double, s2: Double, a0: Double, b0: Double): Point {
+            val y = (yc + s2 * (a0 - wd / 2)) / (1 - s2 * b0); return Point(a0 + b0 * y, y)
+        }
+        val src: Array<Point> = if (fr.n >= 4 && fl.n >= 4) arrayOf(
+            isect(ytop, stop, fl.a, fl.b), isect(ytop, stop, fr.a, fr.b),
+            isect(ybot, sbot, fr.a, fr.b), isect(ybot, sbot, fl.a, fl.b))
+        else {
+            val a1 = wd * 0.1; val a2 = wd * 0.9
+            arrayOf(Point(a1, hy(ytop, stop, a1)), Point(a2, hy(ytop, stop, a2)),
+                Point(a2, hy(ybot, sbot, a2)), Point(a1, hy(ybot, sbot, a1)))
+        }
+        val w = (dist(src[1], src[0]) + dist(src[2], src[3])) / 2
+        val h = (dist(src[3], src[0]) + dist(src[2], src[1])) / 2
+        val cx = src.sumOf { it.x } / 4; val cy = src.sumOf { it.y } / 4
+        val dst = arrayOf(Point(cx - w / 2, cy - h / 2), Point(cx + w / 2, cy - h / 2),
+            Point(cx + w / 2, cy + h / 2), Point(cx - w / 2, cy + h / 2))
+        val mtx = Imgproc.getPerspectiveTransform(
+            MatOfPoint2f(*src.map { Point(it.x / s, it.y / s) }.toTypedArray()),
+            MatOfPoint2f(*dst.map { Point(it.x / s, it.y / s) }.toTypedArray()))
+        val corners = MatOfPoint2f(Point(0.0, 0.0), Point(w0.toDouble(), 0.0), Point(w0.toDouble(), h0.toDouble()), Point(0.0, h0.toDouble()))
+        val moved = MatOfPoint2f(); Core.perspectiveTransform(corners, moved, mtx)
+        val a = corners.toArray(); val bb = moved.toArray()
+        for (i in 0 until 4) if (abs(a[i].x - bb[i].x) > 0.25 * w0 || abs(a[i].y - bb[i].y) > 0.25 * w0) return null
+        val out = Mat()
+        Imgproc.warpPerspective(gray, out, mtx, Size(w0.toDouble(), h0.toDouble()), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        return out
+    }
+
+    fun fullStraighten(gray: Mat): Mat {
+        var g = deskew(gray)
+        repeat(2) { g = straighten(g) ?: return g }
+        return g
+    }
+
+    // ---------- الكل مع بعض ----------
+    /** يرجّع الأركان المستخدمة (نِسَب). manual != null يعني المستخدم عدّل الأركان بنفسه */
+    fun process(orig: File, outFile: File, manual: Array<Point>?): Array<Point> {
+        val bmp = loadOriented(orig)
+        val q = manual?.let { order(it.toList()) } ?: detect(bmp)
+        val rgba = Mat(); Utils.bitmapToMat(bmp, rgba)
+        val qa = Array(4) { Point(q[it].x * bmp.width, q[it].y * bmp.height) }
+        bmp.recycle()
+        val warped = warp(rgba, qa); rgba.release()
+        var g = trim(enhance(warped), 0.006); warped.release()
+        if (manual == null) g = fullStraighten(g)
+        val tmp = File(outFile.path + ".tmp.jpg")
+        Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 60))
+        tmp.renameTo(outFile)
+        return q
+    }
+}

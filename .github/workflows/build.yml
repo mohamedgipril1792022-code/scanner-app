@@ -17,11 +17,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: "8.7"
-      - name: Download AI model (U2Net-p, 4.5 MB)
-        run: |
-          mkdir -p app/src/main/assets
-          curl -L --fail -o app/src/main/assets/u2netp.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
-          echo "8e83ca70e441ab06c318d82300c84806  app/src/main/assets/u2netp.onnx" | md5sum -c
       - name: Build
         run: gradle assembleRelease --stacktrace
       - name: Rename APK + version file

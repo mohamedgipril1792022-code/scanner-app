@@ -20,7 +20,7 @@ import kotlin.math.sqrt
  * 3) مطّ الورقة لمستطيل  4) تبييض الخلفية وتسويد الكلام  5) تعديل الميل المتبقي من السطور
  */
 object Processor {
-    lateinit var seg: Segmenter
+    lateinit var net: CornerNet
 
     // ---------- تحميل الصورة بالاتجاه الصحيح ----------
     fun loadOriented(f: File, maxSide: Int = 2400): Bitmap {
@@ -56,12 +56,12 @@ object Processor {
             val ww = (bmp.width * sc).toInt(); val wh = (bmp.height * sc).toInt()
             var q: Array<Point>? = null
             try {
-                val m320 = seg.mask(bmp)
-                val m = Mat(); Imgproc.resize(m320, m, Size(ww.toDouble(), wh.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
-                val unsure = Mat(); Core.inRange(m, Scalar(31.0), Scalar(219.0), unsure)
-                if (Core.countNonZero(unsure).toDouble() / (ww * wh) < 0.1) {
-                    val b = Mat(); Imgproc.threshold(m, b, 127.0, 255.0, Imgproc.THRESH_BINARY)
-                    q = fitQuad(b)
+                val (pts, score) = net.detect(bmp)
+                if (score > 0.5f && pts.size == 4) {
+                    val o = order(pts.toList())
+                    val area = Imgproc.contourArea(MatOfPoint2f(*o))
+                    if (area > 0.08 && Imgproc.isContourConvex(MatOfPoint(*o.map { Point(it.x * 1000, it.y * 1000) }.toTypedArray())))
+                        return o
                 }
             } catch (e: Throwable) { }
             if (q == null) {
@@ -168,9 +168,9 @@ object Processor {
         Imgproc.resize(bg, bg, g.size(), 0.0, 0.0, Imgproc.INTER_CUBIC)
         val n = Mat(); Core.divide(g, bg, n, 255.0)
         val f = Mat(); n.convertTo(f, CvType.CV_32F, 1.0 / 255)
-        Core.subtract(f, Scalar(0.30), f); Core.multiply(f, Scalar(1.0 / 0.60), f)
+        Core.subtract(f, Scalar(0.22), f); Core.multiply(f, Scalar(1.0 / 0.74), f)
         Core.max(f, Scalar(0.0), f); Core.min(f, Scalar(1.0), f)
-        Core.pow(f, 1.4, f)
+        Core.pow(f, 1.15, f)
         val out = Mat(); f.convertTo(out, CvType.CV_8U, 255.0)
         val bl = Mat(); Imgproc.GaussianBlur(out, bl, Size(0.0, 0.0), 1.0)
         Core.addWeighted(out, 1.35, bl, -0.35, 0.0, out)
@@ -321,7 +321,6 @@ object Processor {
         bmp.recycle()
         val warped = warp(rgba, qa); rgba.release()
         var g = trim(enhance(warped), 0.006); warped.release()
-        if (manual == null) g = fullStraighten(g)
         val tmp = File(outFile.path + ".tmp.jpg")
         Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 60))
         tmp.renameTo(outFile)

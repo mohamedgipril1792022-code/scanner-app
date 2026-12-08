@@ -328,10 +328,46 @@ object Processor {
         return out
     }
 
+    /** آخر خطوة: الإطار المطبوع أو حدود الجدول يمين وشمال يبقوا رأسيين بالظبط */
+    fun frameFix(gray: Mat): Mat {
+        val w0 = gray.cols(); val h0 = gray.rows(); val s = 1000.0 / w0
+        val g = Mat(); Imgproc.resize(gray, g, Size(), s, s, Imgproc.INTER_AREA)
+        val wd = g.cols().toDouble(); val hd = g.rows().toDouble()
+        val ink = Mat()
+        Imgproc.adaptiveThreshold(g, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
+        val segs = Mat()
+        Imgproc.HoughLinesP(ink, segs, 1.0, Math.PI / 720, (0.15 * hd).toInt(), 0.25 * hd, 0.02 * hd)
+        class V(val mid: Double, val a: Double, val b: Double, val len: Double)
+        val vl = ArrayList<V>()
+        for (i in 0 until segs.rows()) {
+            val l = segs.get(i, 0)
+            val x1 = l[0]; val y1 = l[1]; val x2 = l[2]; val y2 = l[3]
+            if (y1 == y2) continue
+            val b = (x2 - x1) / (y2 - y1)
+            if (abs(b) > 0.15) continue
+            val a = x1 - b * y1
+            vl.add(V(a + b * hd / 2, a, b, abs(y2 - y1)))
+        }
+        val left = vl.filter { it.mid < 0.45 * wd }.maxByOrNull { it.len - abs(it.mid) * 0.5 } ?: return gray
+        val right = vl.filter { it.mid > 0.55 * wd }.maxByOrNull { it.len - abs(wd - it.mid) * 0.5 } ?: return gray
+        if (abs(left.b) < 0.004 && abs(right.b) < 0.004) return gray
+        val y1 = 0.1 * hd; val y2 = 0.9 * hd
+        val src = MatOfPoint2f(
+            Point((left.a + left.b * y1) / s, y1 / s), Point((right.a + right.b * y1) / s, y1 / s),
+            Point((right.a + right.b * y2) / s, y2 / s), Point((left.a + left.b * y2) / s, y2 / s))
+        val dst = MatOfPoint2f(
+            Point(left.mid / s, y1 / s), Point(right.mid / s, y1 / s),
+            Point(right.mid / s, y2 / s), Point(left.mid / s, y2 / s))
+        val out = Mat()
+        Imgproc.warpPerspective(gray, out, Imgproc.getPerspectiveTransform(src, dst), Size(w0.toDouble(), h0.toDouble()),
+            Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        return out
+    }
+
     fun fullStraighten(gray: Mat): Mat {
         var g = deskew(gray)
-        repeat(2) { g = straighten(g) ?: return g }
-        return g
+        for (i in 0 until 2) g = straighten(g) ?: break
+        return frameFix(g)
     }
 
     // ---------- الكل مع بعض ----------

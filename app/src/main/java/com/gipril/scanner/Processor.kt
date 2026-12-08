@@ -179,25 +179,45 @@ object Processor {
 
     // ---------- تبييض الخلفية وتسويد الكلام ----------
     fun enhance(rgba: Mat, targetW: Int = 1800): Mat {
-        val g0 = Mat(); Imgproc.cvtColor(rgba, g0, Imgproc.COLOR_RGBA2GRAY)
-        val s = targetW.toDouble() / g0.cols()
-        val g = Mat(); Imgproc.resize(g0, g, Size(), s, s, if (s > 1) Imgproc.INTER_CUBIC else Imgproc.INTER_AREA)
+        val g = Mat(); Imgproc.cvtColor(rgba, g, Imgproc.COLOR_RGBA2GRAY)
+        // الخلفية تتقاس محليًا علشان ظل الإيد أو الموبايل يتشال من غير بقع
         val sm = Mat(); Imgproc.resize(g, sm, Size(), 0.25, 0.25, Imgproc.INTER_AREA)
         val bg = Mat()
-        // الخلفية تتقاس محليًا علشان ظل الإيد أو الموبايل يتشال من غير بقع
         Imgproc.morphologyEx(sm, bg, Imgproc.MORPH_CLOSE, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(9.0, 9.0)))
         Imgproc.medianBlur(bg, bg, 7)
         Imgproc.GaussianBlur(bg, bg, Size(0.0, 0.0), 1.5)
         Imgproc.resize(bg, bg, g.size(), 0.0, 0.0, Imgproc.INTER_CUBIC)
         val n = Mat(); Core.divide(g, bg, n, 255.0)
+        // درجات الألوان على الدقة الأصلية (بتحافظ على الخطوط الرفيعة زي الإطار)
         val f = Mat(); n.convertTo(f, CvType.CV_32F, 1.0 / 255)
-        Core.subtract(f, Scalar(0.22), f); Core.multiply(f, Scalar(1.0 / 0.74), f)
+        Core.subtract(f, Scalar(0.25), f); Core.multiply(f, Scalar(1.0 / 0.67), f)
         Core.max(f, Scalar(0.0), f); Core.min(f, Scalar(1.0), f)
-        Core.pow(f, 1.15, f)
+        val s = targetW.toDouble() / f.cols()
+        Imgproc.resize(f, f, Size(), s, s, if (s > 1) Imgproc.INTER_CUBIC else Imgproc.INTER_AREA)
+        val bl = Mat(); Imgproc.GaussianBlur(f, bl, Size(0.0, 0.0), 1.2)
+        Core.addWeighted(f, 1.5, bl, -0.5, 0.0, f)
+        Core.max(f, Scalar(0.0), f); Core.min(f, Scalar(1.0), f)
         val out = Mat(); f.convertTo(out, CvType.CV_8U, 255.0)
-        val bl = Mat(); Imgproc.GaussianBlur(out, bl, Size(0.0, 0.0), 1.0)
-        Core.addWeighted(out, 1.35, bl, -0.35, 0.0, out)
         return out
+    }
+
+    /** يقص الصفحة على حدود المحتوى بعد التعديل (زي كام سكانر) */
+    fun cropContent(g: Mat, margin: Double = 0.03): Mat {
+        val ink = Mat(); Imgproc.threshold(g, ink, 127.0, 255.0, Imgproc.THRESH_BINARY_INV)
+        Imgproc.morphologyEx(ink, ink, Imgproc.MORPH_OPEN, Mat.ones(3, 3, CvType.CV_8U))
+        val pts = Mat(); Core.findNonZero(ink, pts)
+        if (pts.rows() < 100) return g
+        val w = g.cols(); val h = g.rows()
+        val xs = IntArray(pts.rows()); val ys = IntArray(pts.rows())
+        val buf = IntArray(pts.rows() * 2); pts.get(0, 0, buf)
+        for (i in 0 until pts.rows()) { xs[i] = buf[i * 2]; ys[i] = buf[i * 2 + 1] }
+        xs.sort(); ys.sort()
+        val k0 = (xs.size * 0.0005).toInt(); val k1 = xs.size - 1 - k0
+        val m = (margin * w).toInt()
+        val x0 = maxOf(0, xs[k0] - m); val x1 = minOf(w, xs[k1] + m)
+        val y0 = maxOf(0, ys[k0] - m); val y1 = minOf(h, ys[k1] + m)
+        if (x1 - x0 < w * 0.3 || y1 - y0 < h * 0.3) return g
+        return g.submat(y0, y1, x0, x1).clone()
     }
 
     /** يشيل الظلال والورق اللي تحت اللي لازق في حرف الصفحة (زي كام سكانر) */
@@ -216,8 +236,7 @@ object Processor {
             val touches = x <= 1 || y <= 1 || x + cw >= w - 1 || y + ch >= h - 1
             if (!touches) continue
             val inBand = x + cw <= bx || x >= w - bx || y + ch <= by || y >= h - by
-            val thin = cw <= bx * 1.5 || ch <= by * 1.5
-            if (inBand || thin) { kill[k] = true; any = true }
+            if (inBand) { kill[k] = true; any = true }
         }
         if (!any) return g
         val lab = IntArray(w * h); labels.get(0, 0, lab)
@@ -534,9 +553,11 @@ object Processor {
         val qa = Array(4) { Point(q[it].x * bmp.width, q[it].y * bmp.height) }
         bmp.recycle()
         val warped = warp(rgba, qa); rgba.release()
-        var g = trim(enhance(warped), 0.006); warped.release()
-        g = fullStraighten(g)      // تعديل ميل الكلام جوه الورقة (زي كام سكانر)
-        g = edgeClean(g)
+        var g = edgeClean(trim(enhance(warped), 0.006), 0.08); warped.release()
+        val p = (0.08 * g.cols()).toInt()
+        val padded = Mat(); Core.copyMakeBorder(g, padded, p, p, p, p, Core.BORDER_CONSTANT, Scalar(255.0))
+        g = fullStraighten(padded)      // تعديل الميل والإطار من غير ما يتقص حاجة من الأركان
+        g = cropContent(g)
         val tmp = File(outFile.path + ".tmp.jpg")
         Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 60))
         tmp.renameTo(outFile)

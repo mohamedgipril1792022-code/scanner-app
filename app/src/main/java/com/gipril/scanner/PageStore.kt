@@ -32,6 +32,7 @@ object PageStore {
         worker.execute {
             OpenCVLoader.initLocal()
             Processor.net = CornerNet(appCtx)
+            Processor.seg = Segmenter(appCtx)
         }
         dir.listFiles { f -> f.name.endsWith("_orig.jpg") && (f.length() > 0 || !f.delete()) }?.map { it.name.substringBefore("_").toLong() }
             ?.sorted()?.forEach { id ->

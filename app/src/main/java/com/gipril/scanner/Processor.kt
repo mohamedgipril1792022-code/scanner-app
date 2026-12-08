@@ -21,6 +21,7 @@ import kotlin.math.sqrt
  */
 object Processor {
     lateinit var net: CornerNet
+    lateinit var seg: Segmenter
 
     // ---------- تحميل الصورة بالاتجاه الصحيح ----------
     fun loadOriented(f: File, maxSide: Int = 2400): Bitmap {
@@ -55,15 +56,37 @@ object Processor {
             val sc = 900.0 / max(bmp.width, bmp.height)
             val ww = (bmp.width * sc).toInt(); val wh = (bmp.height * sc).toInt()
             var q: Array<Point>? = null
+            // النموذج الأول: أركان الورقة اللي فوق مباشرة
+            var cn: Array<Point>? = null
             try {
                 val (pts, score) = net.detect(bmp)
                 if (score > 0.5f && pts.size == 4) {
                     val o = order(pts.toList())
-                    val area = Imgproc.contourArea(MatOfPoint2f(*o))
-                    if (area > 0.08 && Imgproc.isContourConvex(MatOfPoint(*o.map { Point(it.x * 1000, it.y * 1000) }.toTypedArray())))
-                        return o
+                    if (Imgproc.contourArea(MatOfPoint2f(*o)) > 0.08 &&
+                        Imgproc.isContourConvex(MatOfPoint(*o.map { Point(it.x * 1000, it.y * 1000) }.toTypedArray()))) cn = o
                 }
             } catch (e: Throwable) { }
+            // النموذج التاني: شكل الورق كله، بيراجع على الأول
+            var m: Mat? = null; var unsure = 1.0
+            try {
+                val m320 = seg.mask(bmp)
+                m = Mat(); Imgproc.resize(m320, m, Size(ww.toDouble(), wh.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
+                val u = Mat(); Core.inRange(m, Scalar(31.0), Scalar(219.0), u)
+                unsure = Core.countNonZero(u).toDouble() / (ww * wh)
+            } catch (e: Throwable) { }
+            if (cn != null) {
+                if (m == null || unsure > 0.1) return cn          // التاني مش متأكد: نصدّق الأول
+                val qm = Mat.zeros(wh, ww, CvType.CV_8U)
+                Imgproc.fillPoly(qm, listOf(MatOfPoint(*cn.map { Point(it.x * ww, it.y * wh) }.toTypedArray())), Scalar(255.0))
+                val both = Mat(); val mb = Mat(); Imgproc.threshold(m, mb, 127.0, 255.0, Imgproc.THRESH_BINARY)
+                Core.bitwise_and(mb, qm, both)
+                val inside = Core.countNonZero(both).toDouble() / max(1, Core.countNonZero(qm))
+                if (inside > 0.85) return cn                         // الاتنين متفقين
+            }
+            if (m != null && unsure < 0.1) {
+                val b = Mat(); Imgproc.threshold(m, b, 127.0, 255.0, Imgproc.THRESH_BINARY)
+                q = fitQuad(b)
+            }
             if (q == null) {
                 // الورقة مالية الكادر: نفصل الورق الأبيض عن الخلفية الأغمق
                 val small = Bitmap.createScaledBitmap(bmp, ww, wh, true)

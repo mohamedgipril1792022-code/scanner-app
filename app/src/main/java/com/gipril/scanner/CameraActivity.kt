@@ -105,7 +105,7 @@ class CameraActivity : AppCompatActivity() {
                     try { thumb.setImageBitmap(Processor.loadOriented(file, 200)) } catch (_: Exception) {}
                 }
                 override fun onError(e: ImageCaptureException) {
-                    busy = false
+                    busy = false; file.delete()
                     Toast.makeText(this@CameraActivity, "حصلت مشكلة في التصوير، جرّب تاني", Toast.LENGTH_SHORT).show()
                 }
             })

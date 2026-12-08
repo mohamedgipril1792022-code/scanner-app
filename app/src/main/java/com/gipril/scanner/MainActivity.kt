@@ -55,8 +55,10 @@ class MainActivity : AppCompatActivity() {
             text = Ui.versionLabel(); textSize = 13f; setTextColor(0xFFC9D6E8.toInt())
             setPadding(d(8), d(6), d(8), d(6))
             setOnClickListener {
-                Toast.makeText(this@MainActivity,
-                    Ui.ar("النسخة ${BuildConfig.VERSION_NO} اتعملت يوم ${BuildConfig.BUILD_DATE}"), Toast.LENGTH_LONG).show()
+                AlertDialog.Builder(this@MainActivity)
+                    .setMessage(Ui.ar("النسخة ${BuildConfig.VERSION_NO} اتعملت يوم ${BuildConfig.BUILD_DATE}"))
+                    .setPositiveButton("فحص التحديث") { _, _ -> Updater.check(this@MainActivity, false) }
+                    .setNegativeButton("تمام", null).show()
             }
         })
         root.addView(top, Ui.lp(-1, -2))
@@ -65,6 +67,22 @@ class MainActivity : AppCompatActivity() {
         val cam = Ui.bigButton(this, "📷  تصوير ورقة أو أكتر", Ui.NAVY, 20f)
         cam.setOnClickListener { openCamera() }
         root.addView(cam, Ui.lp(-1, d(72), 0f, d(12)))
+
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(8), 0, d(8), 0) }
+        row2.addView(Ui.bigButton(this, "🖼  صور من الموبايل", 0xFF4B5E7A.toInt(), 16f).apply {
+            setOnClickListener { pickImages.launch("image/*") }
+        }, Ui.lp(0, d(56), 1f, d(4)))
+        row2.addView(Ui.bigButton(this, "📁  الفهرس", 0xFF8D6E63.toInt(), 16f).apply {
+            setOnClickListener { startActivity(Intent(this@MainActivity, ArchiveActivity::class.java)) }
+        }, Ui.lp(0, d(56), 1f, d(4)))
+        root.addView(row2, Ui.lp(-1, -2))
+
+        nameBar = TextView(this).apply {
+            textSize = 16f; setTextColor(Ui.NAVY); typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            setPadding(d(12), d(10), d(12), d(4))
+            setOnClickListener { editName {} }
+        }
+        root.addView(nameBar, Ui.lp(-1, -2))
 
         status = TextView(this).apply { textSize = 14f; setTextColor(Ui.GRAY); gravity = Gravity.CENTER }
         root.addView(status, Ui.lp(-1, -2))
@@ -87,10 +105,10 @@ class MainActivity : AppCompatActivity() {
         // أزرار المشاركة
         val share = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(8), d(4), d(8), 0) }
         share.addView(Ui.bigButton(this, "واتساب", Ui.GREEN, 19f).apply {
-            setOnClickListener { share(listOf("com.whatsapp", "com.whatsapp.w4b"), "واتساب") }
+            setOnClickListener { share(Sharer.WHATSAPP, "واتساب") }
         }, Ui.lp(0, d(64), 1f, d(4)))
         share.addView(Ui.bigButton(this, "تليجرام", Ui.BLUE, 19f).apply {
-            setOnClickListener { share(listOf("org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram"), "تليجرام") }
+            setOnClickListener { share(Sharer.TELEGRAM, "تليجرام") }
         }, Ui.lp(0, d(64), 1f, d(4)))
         root.addView(share, Ui.lp(-1, -2))
 
@@ -98,17 +116,73 @@ class MainActivity : AppCompatActivity() {
         more.addView(Ui.bigButton(this, "مشاركة أخرى", Ui.GRAY, 15f).apply {
             setOnClickListener { share(emptyList(), "") }
         }, Ui.lp(0, d(50), 1f, d(4)))
-        more.addView(Ui.bigButton(this, "مسح الكل", Ui.RED, 15f).apply {
+        more.addView(Ui.bigButton(this, "＋ مستند جديد", 0xFF8D6E63.toInt(), 15f).apply {
             setOnClickListener {
                 if (PageStore.pages.isEmpty()) return@setOnClickListener
-                AlertDialog.Builder(this@MainActivity).setMessage("تمسح كل الصفحات؟")
-                    .setPositiveButton("امسح") { _, _ -> PageStore.clear() }
-                    .setNegativeButton("لأ", null).show()
+                AlertDialog.Builder(this@MainActivity)
+                    .setMessage("تبدأ مستند جديد؟\nالصفحات الحالية هتتحفظ في الفهرس باسم «${currentName()}».")
+                    .setPositiveButton("احفظ وابدأ جديد") { _, _ -> waitReady { PageStore.newDocument(true); toast("اتحفظ في الفهرس") } }
+                    .setNeutralButton("امسح من غير حفظ") { _, _ ->
+                        AlertDialog.Builder(this@MainActivity).setMessage("متأكد؟ الصفحات هتتمسح ومش هتتحفظ.")
+                            .setPositiveButton("امسح") { _, _ -> PageStore.newDocument(false) }
+                            .setNegativeButton("لأ", null).show()
+                    }
+                    .setNegativeButton("إلغاء", null).show()
             }
         }, Ui.lp(0, d(50), 1f, d(4)))
         root.addView(more, Ui.lp(-1, -2))
 
         setContentView(root)
+        handleIncoming(intent)
+        Updater.check(this, true)
+    }
+
+    private lateinit var nameBar: TextView
+    private val pickImages = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetMultipleContents()) { uris ->
+        importImages(uris)
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleIncoming(intent) }
+
+    /** صور جاية بالمشاركة من المعرض */
+    private fun handleIncoming(i: Intent?) {
+        if (i == null) return
+        val uris = ArrayList<android.net.Uri>()
+        @Suppress("DEPRECATION")
+        when (i.action) {
+            Intent.ACTION_SEND -> (i.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM))?.let { uris.add(it) }
+            Intent.ACTION_SEND_MULTIPLE -> i.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
+        }
+        if (uris.isNotEmpty()) { i.action = null; importImages(uris) }
+    }
+
+    private fun importImages(uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
+        toast(Ui.ar("بيضيف ${uris.size} صورة…"))
+        PageStore.importUris(this, uris) { n -> toast(Ui.ar("اتضافت $n صورة — بتتعدل دلوقتي")) }
+    }
+
+    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
+
+    private fun currentName() = Archive.sessionName ?: Archive.defaultName(Archive.sessionDocId ?: System.currentTimeMillis())
+
+    private fun editName(after: (String) -> Unit) {
+        Sharer.askName(this, "اسم الملف", currentName(), "حفظ") { n ->
+            Archive.sessionName = n
+            Archive.sessionDocId?.let { id -> Archive.list().firstOrNull { it.id == id }?.name = n }
+            refresh(); after(n)
+        }
+    }
+
+    /** يستنى لحد ما كل الصفحات تخلص معالجة */
+    private fun waitReady(then: () -> Unit) {
+        if (PageStore.busyCount() == 0) { then(); return }
+        @Suppress("DEPRECATION")
+        val dlg = ProgressDialog(this).apply { setMessage("استنى ثواني… بيخلّص تحسين الصفحات"); setCancelable(true); show() }
+        lateinit var l: () -> Unit
+        l = { if (PageStore.busyCount() == 0) { PageStore.removeListener(l); dlg.dismiss(); then() } }
+        PageStore.addListener(l)
+        dlg.setOnCancelListener { PageStore.removeListener(l) }
     }
 
     override fun onResume() {
@@ -123,6 +197,8 @@ class MainActivity : AppCompatActivity() {
         adapter.notifyDataSetChanged()
         empty.visibility = if (PageStore.pages.isEmpty()) View.VISIBLE else View.GONE
         val n = PageStore.pages.size; val b = PageStore.busyCount()
+        nameBar.visibility = if (n == 0) View.GONE else View.VISIBLE
+        nameBar.text = "📝 " + Ui.ar(currentName()) + "   (دوس لتغيير الاسم)"
         status.text = when {
             n == 0 -> ""
             b > 0 -> Ui.ar("$n صفحة — جاري تحسين $b…")
@@ -144,41 +220,16 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- المشاركة ----------
     private fun share(pkgs: List<String>, appName: String) {
-        if (PageStore.pages.isEmpty()) { Toast.makeText(this, "صوّر صفحة الأول", Toast.LENGTH_SHORT).show(); return }
-        if (PageStore.busyCount() > 0) {
-            @Suppress("DEPRECATION")
-            val dlg = ProgressDialog(this).apply { setMessage("استنى ثواني… بيخلّص تحسين الصفحات"); setCancelable(true); show() }
-            lateinit var l: () -> Unit
-            l = {
-                if (PageStore.busyCount() == 0) {
-                    PageStore.removeListener(l); dlg.dismiss(); share(pkgs, appName)
-                }
+        if (PageStore.pages.isEmpty()) { toast("صوّر صفحة الأول"); return }
+        waitReady {
+            if (PageStore.doneScans().isEmpty()) { toast("مفيش صفحات جاهزة"); return@waitReady }
+            Sharer.askName(this, "اسم الملف", currentName(), if (appName.isEmpty()) "مشاركة" else "إرسال على $appName") { n ->
+                Archive.sessionName = n
+                val doc = PageStore.saveToArchive() ?: return@askName
+                refresh()
+                Sharer.send(this, doc.pdf, n, pkgs, appName)
             }
-            PageStore.addListener(l)
-            dlg.setOnCancelListener { PageStore.removeListener(l) }
-            return
         }
-        val files = PageStore.pages.filter { PageStore.state(it) == PageStore.DONE }.map { PageStore.scan(it) }
-        if (files.isEmpty()) { Toast.makeText(this, "مفيش صفحات جاهزة", Toast.LENGTH_SHORT).show(); return }
-        val dir = File(cacheDir, "share").apply { deleteRecursively(); mkdirs() }
-        val name = "مسح " + SimpleDateFormat("yyyy-MM-dd HH-mm", Locale.US).format(Date()) + ".pdf"
-        val pdf = File(dir, name)
-        PdfMaker.make(files, pdf)
-        val uri = FileProvider.getUriForFile(this, "$packageName.files", pdf)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        if (pkgs.isEmpty()) { startActivity(Intent.createChooser(intent, "مشاركة الملف")); return }
-        val pkg = pkgs.firstOrNull { installed(it) }
-        if (pkg == null) {
-            Toast.makeText(this, "$appName مش متسطب — اختار برنامج تاني", Toast.LENGTH_LONG).show()
-            startActivity(Intent.createChooser(intent, "مشاركة الملف"))
-            return
-        }
-        intent.setPackage(pkg)
-        try { startActivity(intent) } catch (e: Exception) { startActivity(Intent.createChooser(intent.setPackage(null), "مشاركة الملف")) }
     }
 
     private fun installed(p: String) = try { packageManager.getPackageInfo(p, 0); true } catch (e: Exception) { false }

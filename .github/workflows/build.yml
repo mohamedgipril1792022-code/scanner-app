@@ -24,13 +24,20 @@ jobs:
           echo "8e83ca70e441ab06c318d82300c84806  app/src/main/assets/u2netp.onnx" | md5sum -c
       - name: Build
         run: gradle assembleRelease --stacktrace
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk Scanner.apk
+      - name: Rename APK + version file
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Scanner.apk
+          V=$(grep -oP 'val versionNo = \K[0-9]+' app/build.gradle.kts)
+          D=$(TZ=Africa/Cairo date +%d-%m-%Y)
+          echo "{\"version\": $V, \"date\": \"$D\"}" > version.json
+          cat version.json
       - name: Publish release "latest"
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: الماسح - آخر نسخة
           body: "نسخة البناء رقم ${{ github.run_number }}"
-          files: Scanner.apk
+          files: |
+            Scanner.apk
+            version.json
           make_latest: true

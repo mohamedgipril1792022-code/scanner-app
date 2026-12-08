@@ -27,16 +27,65 @@ object PageStore {
         if (ready) return
         appCtx = ctx.applicationContext
         dir = File(appCtx.filesDir, "pages").apply { mkdirs() }
+        Archive.init(appCtx)
+        migrateOldScans()
         worker.execute {
             OpenCVLoader.initLocal()
             Processor.seg = Segmenter(appCtx)
         }
-        dir.listFiles { f -> f.name.endsWith("_orig.jpg") }?.map { it.name.substringBefore("_").toLong() }
+        dir.listFiles { f -> f.name.endsWith("_orig.jpg") && (f.length() > 0 || !f.delete()) }?.map { it.name.substringBefore("_").toLong() }
             ?.sorted()?.forEach { id ->
                 pages.add(id)
                 if (scan(id).exists()) state[id] = DONE else enqueue(id, null)
             }
         ready = true
+    }
+
+    /** أول مرة بعد التحديث: الصفحات اللي اتصورت قبل كده تتحفظ في الفهرس */
+    private fun migrateOldScans() {
+        val flag = File(appCtx.filesDir, "migrated_v3")
+        if (flag.exists()) return
+        val old = dir.listFiles { f -> f.name.endsWith("_scan.jpg") }?.sortedBy { it.name } ?: emptyList()
+        if (old.isNotEmpty()) {
+            Archive.save(old, System.currentTimeMillis())?.let { it.name = "صفحات اتصورت قبل التحديث" }
+            dir.listFiles()?.forEach { it.delete() }
+        }
+        flag.writeText("1")
+    }
+
+    fun doneScans() = pages.filter { state(it) == DONE && scan(it).exists() }.map { scan(it) }
+
+    /** يحفظ المستند الحالي في الفهرس (أو يحدّثه لو اتحفظ قبل كده) */
+    fun saveToArchive(): Archive.Doc? {
+        val d = Archive.save(doneScans()) ?: return null
+        Archive.sessionDocId = d.id
+        d.name = Archive.sessionName ?: Archive.defaultName(d.id)
+        return d
+    }
+
+    /** مستند جديد: يحفظ الحالي (لو مطلوب) ويفضّي الصفحات */
+    fun newDocument(save: Boolean) {
+        if (save) saveToArchive()
+        Archive.sessionDocId = null
+        Archive.sessionName = null
+        clear()
+    }
+
+    /** صور من معرض الموبايل */
+    fun importUris(ctx: Context, uris: List<android.net.Uri>, done: (Int) -> Unit) {
+        Thread {
+            var n = 0
+            for (u in uris) {
+                try {
+                    val (id, f) = newOrigFile()
+                    ctx.contentResolver.openInputStream(u)?.use { inp -> f.outputStream().use { inp.copyTo(it) } } ?: continue
+                    if (f.length() < 1000) { f.delete(); continue }
+                    main.post { added(id) }
+                    n++
+                } catch (e: Exception) { Log.e("scanner", "import", e) }
+            }
+            main.post { done(n) }
+        }.start()
     }
 
     fun orig(id: Long) = File(dir, "${id}_orig.jpg")
@@ -47,9 +96,13 @@ object PageStore {
     fun version(id: Long) = version[id] ?: 0
     fun busyCount() = pages.count { state(it) == PROCESSING }
 
+    private var lastId = 0L
+    @Synchronized
     fun newOrigFile(): Pair<Long, File> {
-        var id = System.currentTimeMillis()
+        var id = maxOf(System.currentTimeMillis(), lastId + 1)
         while (orig(id).exists()) id++
+        lastId = id
+        orig(id).createNewFile()
         return id to orig(id)
     }
 

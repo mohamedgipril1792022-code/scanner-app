@@ -8,7 +8,7 @@ plugins {
 }
 
 // رقم النسخة: يتغير مع كل تحديث
-val versionNo = 2
+val versionNo = 3
 val buildDate: String = ZonedDateTime.now(ZoneId.of("Africa/Cairo"))
     .format(DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm"))
 
@@ -55,6 +55,7 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.activity:activity-ktx:1.9.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     val camerax = "1.3.4"

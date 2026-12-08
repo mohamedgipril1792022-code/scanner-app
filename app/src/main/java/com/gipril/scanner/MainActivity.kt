@@ -95,8 +95,24 @@ class MainActivity : AppCompatActivity() {
             setPadding(d(6), d(6), d(6), d(6)); clipToPadding = false
         }
         frame.addView(grid, FrameLayout.LayoutParams(-1, -1))
+        androidx.recyclerview.widget.ItemTouchHelper(object : androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(
+            androidx.recyclerview.widget.ItemTouchHelper.UP or androidx.recyclerview.widget.ItemTouchHelper.DOWN or
+                androidx.recyclerview.widget.ItemTouchHelper.LEFT or androidx.recyclerview.widget.ItemTouchHelper.RIGHT, 0) {
+            override fun onMove(rv: RecyclerView, a: RecyclerView.ViewHolder, b: RecyclerView.ViewHolder): Boolean {
+                val from = a.bindingAdapterPosition; val to = b.bindingAdapterPosition
+                PageStore.move(from, to); adapter.notifyItemMoved(from, to); return true
+            }
+            override fun onSwiped(vh: RecyclerView.ViewHolder, dir: Int) {}
+            override fun clearView(rv: RecyclerView, vh: RecyclerView.ViewHolder) {
+                super.clearView(rv, vh); vh.itemView.alpha = 1f; adapter.notifyDataSetChanged()
+            }
+            override fun onSelectedChanged(vh: RecyclerView.ViewHolder?, state: Int) {
+                super.onSelectedChanged(vh, state)
+                if (state == androidx.recyclerview.widget.ItemTouchHelper.ACTION_STATE_DRAG) { vh?.itemView?.alpha = 0.7f; vh?.itemView?.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) }
+            }
+        }).attachToRecyclerView(grid)
         empty = TextView(this).apply {
-            text = "لسه مفيش صفحات\nدوس «تصوير» وصوّر الورق\nالقص والتعديل بيحصلوا لوحدهم"
+            text = "لسه مفيش صفحات\nدوس «تصوير» وصوّر الورق\nالقص والتعديل بيحصلوا لوحدهم\nوكل مرة تفتح الكاميرا، الملف اللي قبله بيتحفظ في الفهرس لوحده"
             textSize = 17f; setTextColor(Ui.GRAY); gravity = Gravity.CENTER
         }
         frame.addView(empty, FrameLayout.LayoutParams(-1, -1))
@@ -202,11 +218,24 @@ class MainActivity : AppCompatActivity() {
         status.text = when {
             n == 0 -> ""
             b > 0 -> Ui.ar("$n صفحة — جاري تحسين $b…")
+            n > 1 -> Ui.ar("$n صفحة جاهزة — اضغط مطوّل على صفحة واسحبها لتغيير الترتيب")
             else -> Ui.ar("$n صفحة جاهزة")
         }
     }
 
+    /** فتح الكاميرا = مستند جديد: الحالي بيتحفظ في الفهرس لوحده */
     private fun openCamera() {
+        if (PageStore.pages.isNotEmpty()) {
+            val name = currentName()
+            waitReady {
+                PageStore.newDocument(true)
+                toast("اتحفظ «$name» في الفهرس")
+                refresh(); startCameraNow()
+            }
+        } else startCameraNow()
+    }
+
+    private fun startCameraNow() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 1)
         } else startActivity(Intent(this, CameraActivity::class.java))
@@ -214,7 +243,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) {
         super.onRequestPermissionsResult(rc, p, r)
-        if (r.isNotEmpty() && r[0] == PackageManager.PERMISSION_GRANTED) openCamera()
+        if (r.isNotEmpty() && r[0] == PackageManager.PERMISSION_GRANTED) startCameraNow()
         else Toast.makeText(this, "البرنامج محتاج إذن الكاميرا", Toast.LENGTH_LONG).show()
     }
 
@@ -270,11 +299,6 @@ class MainActivity : AppCompatActivity() {
             h.img.setImageBitmap(if (f == PageStore.orig(id)) try { Processor.loadOriented(f, 300) } catch (e: Exception) { null } else thumb(f))
             h.box.setOnClickListener {
                 startActivity(Intent(this@MainActivity, EditActivity::class.java).putExtra("id", id))
-            }
-            h.box.setOnLongClickListener {
-                AlertDialog.Builder(this@MainActivity).setMessage(Ui.ar("تمسح صفحة ${pos + 1}؟"))
-                    .setPositiveButton("امسح") { _, _ -> PageStore.delete(id) }
-                    .setNegativeButton("لأ", null).show(); true
             }
         }
     }

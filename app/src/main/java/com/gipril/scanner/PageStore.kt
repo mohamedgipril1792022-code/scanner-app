@@ -35,7 +35,7 @@ object PageStore {
             Processor.seg = Segmenter(appCtx)
         }
         dir.listFiles { f -> f.name.endsWith("_orig.jpg") && (f.length() > 0 || !f.delete()) }?.map { it.name.substringBefore("_").toLong() }
-            ?.sorted()?.forEach { id ->
+            ?.sortedWith(compareBy({ savedOrder().indexOf(it).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it }))?.forEach { id ->
                 pages.add(id)
                 if (scan(id).exists()) state[id] = DONE else enqueue(id, null)
             }
@@ -89,6 +89,16 @@ object PageStore {
         }.start()
     }
 
+    private fun orderFile() = File(dir, "order.txt")
+    private fun savedOrder(): List<Long> = try { orderFile().readText().split(",").mapNotNull { it.trim().toLongOrNull() } } catch (e: Exception) { emptyList() }
+    fun saveOrder() { try { orderFile().writeText(pages.joinToString(",")) } catch (_: Exception) {} }
+
+    /** تغيير ترتيب الصفحات بالسحب */
+    fun move(from: Int, to: Int) {
+        if (from !in pages.indices || to !in pages.indices) return
+        val id = pages.removeAt(from); pages.add(to, id); saveOrder()
+    }
+
     fun orig(id: Long) = File(dir, "${id}_orig.jpg")
     fun scan(id: Long) = File(dir, "${id}_scan.jpg")
     private fun quadFile(id: Long) = File(dir, "${id}.quad")
@@ -108,7 +118,7 @@ object PageStore {
     }
 
     fun added(id: Long) {
-        pages.add(id); enqueue(id, null)
+        pages.add(id); saveOrder(); enqueue(id, null)
     }
 
     fun quad(id: Long): Array<Point>? = try {
@@ -149,7 +159,7 @@ object PageStore {
     }
 
     fun delete(id: Long) {
-        pages.remove(id); state.remove(id)
+        pages.remove(id); state.remove(id); saveOrder()
         orig(id).delete(); scan(id).delete(); quadFile(id).delete()
         notifyChange()
     }

@@ -178,7 +178,7 @@ object Processor {
     }
 
     // ---------- تبييض الخلفية وتسويد الكلام ----------
-    fun enhance(rgba: Mat, targetW: Int = 1800): Mat {
+    fun enhance(rgba: Mat, targetW: Int = 1600): Mat {
         val g = Mat(); Imgproc.cvtColor(rgba, g, Imgproc.COLOR_RGBA2GRAY)
         // الخلفية تتقاس محليًا علشان ظل الإيد أو الموبايل يتشال من غير بقع
         val sm = Mat(); Imgproc.resize(g, sm, Size(), 0.25, 0.25, Imgproc.INTER_AREA)
@@ -559,7 +559,7 @@ object Processor {
         g = fullStraighten(padded)      // تعديل الميل والإطار من غير ما يتقص حاجة من الأركان
         g = cropContent(g)
         val tmp = File(outFile.path + ".tmp.jpg")
-        Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 60))
+        Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 55, Imgcodecs.IMWRITE_JPEG_OPTIMIZE, 1))
         tmp.renameTo(outFile)
         return q
     }

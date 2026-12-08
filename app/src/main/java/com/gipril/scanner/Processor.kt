@@ -364,10 +364,88 @@ object Processor {
         return out
     }
 
+    /** الورقة لو منحنية (مش مفرودة على سطح ناشف): نفرد حدود الإطار المنحنية سطر بسطر */
+    fun curveFix(gray: Mat): Mat {
+        val w0 = gray.cols(); val h0 = gray.rows(); val s = 1000.0 / w0
+        val g = Mat(); Imgproc.resize(gray, g, Size(), s, s, Imgproc.INTER_AREA)
+        val w = g.cols(); val h = g.rows()
+        val ink = Mat()
+        Imgproc.adaptiveThreshold(g, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
+        val segs = Mat()
+        Imgproc.HoughLinesP(ink, segs, 1.0, Math.PI / 720, (0.1 * h).toInt(), 0.15 * h, 0.02 * h)
+        val v = ArrayList<DoubleArray>()
+        for (i in 0 until segs.rows()) {
+            val l = segs.get(i, 0)
+            if (l[1] == l[3] || abs((l[2] - l[0]) / (l[3] - l[1])) >= 0.1) continue
+            v.add(l)
+        }
+        val left = v.filter { (it[0] + it[2]) / 2 < 0.45 * w }.maxByOrNull { abs(it[3] - it[1]) } ?: return gray
+        val right = v.filter { (it[0] + it[2]) / 2 > 0.55 * w }.maxByOrNull { abs(it[3] - it[1]) } ?: return gray
+        val px = ByteArray(w * h); ink.get(0, 0, px)
+        fun at(x: Int, y: Int) = if (x in 0 until w && y in 0 until h) (px[y * w + x].toInt() and 255) else 0
+        // تتبع الخط الرأسي لفوق ولتحت
+        fun track(x0: Double, y0: Int): List<DoubleArray> {
+            val pts = ArrayList<DoubleArray>()
+            for (dir in intArrayOf(1, -1)) {
+                var x = x0.toInt(); var y = y0; var miss = 0
+                while (y in 0 until h && miss < 6) {
+                    var best = -1; var bestX = x
+                    for (cx in x - 6..x + 6) {
+                        var sum = 0
+                        for (cy in y - 12 until y + 12) sum += at(cx, cy)
+                        if (sum > best) { best = sum; bestX = cx }
+                    }
+                    if (best > 255 * 12 * 0.9) { x = bestX; pts.add(doubleArrayOf(y.toDouble(), x.toDouble())); miss = 0 } else miss++
+                    y += dir * 8
+                }
+            }
+            return pts
+        }
+        // x = c0 + c1*y + c2*y²
+        fun fit(p: List<DoubleArray>): DoubleArray? {
+            if (p.size < 6) return null
+            val m = Array(3) { DoubleArray(3) }; val r = DoubleArray(3)
+            for (q in p) { val pw = doubleArrayOf(1.0, q[0], q[0] * q[0])
+                for (i in 0..2) { r[i] += pw[i] * q[1]; for (j in 0..2) m[i][j] += pw[i] * pw[j] } }
+            val a = Mat(3, 3, CvType.CV_64F); val b = Mat(3, 1, CvType.CV_64F); val x = Mat()
+            for (i in 0..2) { b.put(i, 0, r[i]); for (j in 0..2) a.put(i, j, m[i][j]) }
+            if (!Core.solve(a, b, x, Core.DECOMP_SVD)) return null
+            return doubleArrayOf(x.get(0, 0)[0], x.get(1, 0)[0], x.get(2, 0)[0])
+        }
+        val tl = track((left[0] + left[2]) / 2, ((left[1] + left[3]) / 2).toInt())
+        val tr = track((right[0] + right[2]) / 2, ((right[1] + right[3]) / 2).toInt())
+        if (tl.isEmpty() || tr.isEmpty()) return gray
+        val l0 = tl.minOf { it[0] }; val l1 = tl.maxOf { it[0] }; val r0 = tr.minOf { it[0] }; val r1 = tr.maxOf { it[0] }
+        if (l1 - l0 < 0.4 * h || r1 - r0 < 0.4 * h) return gray
+        val cl = fit(tl) ?: return gray; val cr = fit(tr) ?: return gray
+        val xl = FloatArray(h0); val xr = FloatArray(h0)
+        for (yy in 0 until h0) {
+            val y = yy * s
+            val yl = y.coerceIn(l0, l1); val yr = y.coerceIn(r0, r1)
+            xl[yy] = ((cl[0] + cl[1] * yl + cl[2] * yl * yl) / s).toFloat()
+            xr[yy] = ((cr[0] + cr[1] * yr + cr[2] * yr * yr) / s).toFloat()
+        }
+        val spanL = xl.max() - xl.min(); val spanR = xr.max() - xr.min()
+        if (spanL < 0.004 * w0 && spanR < 0.004 * w0) return gray
+        if (spanL > 0.08 * w0 || spanR > 0.08 * w0) return gray
+        val tL = xl.sorted()[h0 / 2]; val tR = xr.sorted()[h0 / 2]
+        if (tR - tL < 0.3 * w0) return gray
+        val mx = FloatArray(w0 * h0); val my = FloatArray(w0 * h0)
+        for (yy in 0 until h0) {
+            val sc = (xr[yy] - xl[yy]) / (tR - tL)
+            for (xx in 0 until w0) { mx[yy * w0 + xx] = xl[yy] + (xx - tL) * sc; my[yy * w0 + xx] = yy.toFloat() }
+        }
+        val mapX = Mat(h0, w0, CvType.CV_32F); mapX.put(0, 0, mx)
+        val mapY = Mat(h0, w0, CvType.CV_32F); mapY.put(0, 0, my)
+        val out = Mat()
+        Imgproc.remap(gray, out, mapX, mapY, Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        return out
+    }
+
     fun fullStraighten(gray: Mat): Mat {
         var g = deskew(gray)
         for (i in 0 until 2) g = straighten(g) ?: break
-        return frameFix(g)
+        return curveFix(frameFix(g))
     }
 
     // ---------- الكل مع بعض ----------

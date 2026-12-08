@@ -344,6 +344,7 @@ object Processor {
         bmp.recycle()
         val warped = warp(rgba, qa); rgba.release()
         var g = trim(enhance(warped), 0.006); warped.release()
+        g = fullStraighten(g)      // تعديل ميل الكلام جوه الورقة (زي كام سكانر)
         val tmp = File(outFile.path + ".tmp.jpg")
         Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 60))
         tmp.renameTo(outFile)

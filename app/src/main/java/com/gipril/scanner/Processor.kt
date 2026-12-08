@@ -261,7 +261,7 @@ object Processor {
         return s[lo] + (s[hi] - s[lo]) * (pos - lo)
     }
 
-    fun straighten(gray: Mat): Mat? {
+    fun straighten(gray: Mat, useMargins: Boolean = true): Mat? {
         val w0 = gray.cols(); val h0 = gray.rows(); val s = 1000.0 / w0
         val g = Mat(); Imgproc.resize(gray, g, Size(), s, s, Imgproc.INTER_AREA)
         val wd = g.cols().toDouble(); val hd = g.rows().toDouble()
@@ -303,7 +303,7 @@ object Processor {
         fun isect(yc: Double, s2: Double, a0: Double, b0: Double): Point {
             val y = (yc + s2 * (a0 - wd / 2)) / (1 - s2 * b0); return Point(a0 + b0 * y, y)
         }
-        val src: Array<Point> = if (fr.n >= 4 && fl.n >= 4) arrayOf(
+        val src: Array<Point> = if (useMargins && fr.n >= 4 && fl.n >= 4) arrayOf(
             isect(ytop, stop, fl.a, fl.b), isect(ytop, stop, fr.a, fr.b),
             isect(ybot, sbot, fr.a, fr.b), isect(ybot, sbot, fl.a, fl.b))
         else {
@@ -344,7 +344,7 @@ object Processor {
             val x1 = l[0]; val y1 = l[1]; val x2 = l[2]; val y2 = l[3]
             if (y1 == y2) continue
             val b = (x2 - x1) / (y2 - y1)
-            if (abs(b) > 0.15) continue
+            if (abs(b) > 0.35) continue
             val a = x1 - b * y1
             vl.add(V(a + b * hd / 2, a, b, abs(y2 - y1)))
         }
@@ -442,10 +442,60 @@ object Processor {
         return out
     }
 
+    /** خطوط رأسية مطبوعة طويلة (إطار/جدول)؟ لو موجودة نعتمد عليها بدل حروف السطور */
+    private fun verticalLines(gray: Mat): Triple<List<DoubleArray>, Double, Double> {
+        val s = 1000.0 / gray.cols()
+        val g = Mat(); Imgproc.resize(gray, g, Size(), s, s, Imgproc.INTER_AREA)
+        val wd = g.cols().toDouble(); val hd = g.rows().toDouble()
+        val ink = Mat()
+        Imgproc.adaptiveThreshold(g, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
+        val segs = Mat()
+        Imgproc.HoughLinesP(ink, segs, 1.0, Math.PI / 720, (0.15 * hd).toInt(), 0.35 * hd, 0.02 * hd)
+        val v = ArrayList<DoubleArray>()
+        for (i in 0 until segs.rows()) {
+            val l = segs.get(i, 0)
+            if (l[1] == l[3]) continue
+            val b = (l[2] - l[0]) / (l[3] - l[1])
+            if (abs(b) > 0.35) continue
+            val a = l[0] - b * l[1]
+            v.add(doubleArrayOf(a + b * hd / 2, a, b, abs(l[3] - l[1])))   // mid, a, b, len
+        }
+        return Triple(v, wd, hd)
+    }
+
+    /** خط مطبوع من ناحية واحدة بس (والناحية التانية حرف الورقة): نخليه رأسي ونثبّت الحرف التاني */
+    fun sideFix(gray: Mat): Mat {
+        val (v, wd, hd) = verticalLines(gray)
+        val left = v.filter { it[0] < 0.4 * wd }; val right = v.filter { it[0] > 0.6 * wd }
+        if (left.isNotEmpty() == right.isNotEmpty()) return gray
+        val isLeft = left.isNotEmpty()
+        val line = (if (isLeft) left else right).maxBy { it[3] }
+        val b = line[2]; val a = line[1]
+        if (abs(b) < 0.01) return gray
+        val w0 = gray.cols(); val h0 = gray.rows(); val s = 1000.0 / w0
+        val xb = FloatArray(h0) { ((a + b * it * s) / s).toFloat() }
+        val t = xb.sorted()[h0 / 2]
+        val mx = FloatArray(w0 * h0); val my = FloatArray(w0 * h0)
+        val far = if (isLeft) (w0 - 1).toFloat() else 0f
+        for (y in 0 until h0) {
+            val sc = if (isLeft) (far - xb[y]) / (far - t) else (xb[y] - far) / (t - far)
+            for (x in 0 until w0) {
+                mx[y * w0 + x] = if (isLeft) far - (far - x) * sc else far + (x - far) * sc
+                my[y * w0 + x] = y.toFloat()
+            }
+        }
+        val mapX = Mat(h0, w0, CvType.CV_32F); mapX.put(0, 0, mx)
+        val mapY = Mat(h0, w0, CvType.CV_32F); mapY.put(0, 0, my)
+        val out = Mat()
+        Imgproc.remap(gray, out, mapX, mapY, Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        return out
+    }
+
     fun fullStraighten(gray: Mat): Mat {
         var g = deskew(gray)
-        for (i in 0 until 2) g = straighten(g) ?: break
-        return curveFix(frameFix(g))
+        val useMargins = verticalLines(g).first.isEmpty()
+        for (i in 0 until 2) g = straighten(g, useMargins) ?: break
+        return curveFix(sideFix(frameFix(g)))
     }
 
     // ---------- الكل مع بعض ----------

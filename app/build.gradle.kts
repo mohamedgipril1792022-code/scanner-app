@@ -8,7 +8,7 @@ plugins {
 }
 
 // رقم النسخة: يتغير مع كل تحديث
-val versionNo = 7
+val versionNo = 8
 val buildDate: String = ZonedDateTime.now(ZoneId.of("Africa/Cairo"))
     .format(DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm"))
 

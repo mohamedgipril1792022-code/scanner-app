@@ -200,6 +200,33 @@ object Processor {
         return out
     }
 
+    /** يشيل الظلال والورق اللي تحت اللي لازق في حرف الصفحة (زي كام سكانر) */
+    fun edgeClean(g: Mat, band: Double = 0.05): Mat {
+        val h = g.rows(); val w = g.cols()
+        val dark = Mat(); Imgproc.threshold(g, dark, 139.0, 1.0, Imgproc.THRESH_BINARY_INV)
+        Imgproc.dilate(dark, dark, Mat.ones(5, 5, CvType.CV_8U))
+        val labels = Mat(); val stats = Mat(); val cent = Mat()
+        val n = Imgproc.connectedComponentsWithStats(dark, labels, stats, cent, 8, CvType.CV_32S)
+        val bx = (w * band).toInt(); val by = (h * band).toInt()
+        val kill = BooleanArray(n)
+        var any = false
+        for (k in 1 until n) {
+            val x = stats.get(k, Imgproc.CC_STAT_LEFT)[0].toInt(); val y = stats.get(k, Imgproc.CC_STAT_TOP)[0].toInt()
+            val cw = stats.get(k, Imgproc.CC_STAT_WIDTH)[0].toInt(); val ch = stats.get(k, Imgproc.CC_STAT_HEIGHT)[0].toInt()
+            val touches = x <= 1 || y <= 1 || x + cw >= w - 1 || y + ch >= h - 1
+            if (!touches) continue
+            val inBand = x + cw <= bx || x >= w - bx || y + ch <= by || y >= h - by
+            val thin = cw <= bx * 1.5 || ch <= by * 1.5
+            if (inBand || thin) { kill[k] = true; any = true }
+        }
+        if (!any) return g
+        val lab = IntArray(w * h); labels.get(0, 0, lab)
+        val px = ByteArray(w * h); g.get(0, 0, px)
+        for (i in 0 until w * h) if (kill[lab[i]]) px[i] = 255.toByte()
+        val out = Mat(h, w, CvType.CV_8U); out.put(0, 0, px)
+        return out
+    }
+
     fun trim(g: Mat, frac: Double): Mat {
         val dy = (g.rows() * frac).toInt(); val dx = (g.cols() * frac).toInt()
         return g.submat(dy, g.rows() - dy, dx, g.cols() - dx).clone()
@@ -501,7 +528,7 @@ object Processor {
     // ---------- الكل مع بعض ----------
     /** يرجّع الأركان المستخدمة (نِسَب). manual != null يعني المستخدم عدّل الأركان بنفسه */
     fun process(orig: File, outFile: File, manual: Array<Point>?): Array<Point> {
-        val bmp = loadOriented(orig)
+        val bmp = loadOriented(orig, 3200)   // دقة أعلى = كلام أوضح
         val q = manual?.let { order(it.toList()) } ?: detect(bmp)
         val rgba = Mat(); Utils.bitmapToMat(bmp, rgba)
         val qa = Array(4) { Point(q[it].x * bmp.width, q[it].y * bmp.height) }
@@ -509,6 +536,7 @@ object Processor {
         val warped = warp(rgba, qa); rgba.release()
         var g = trim(enhance(warped), 0.006); warped.release()
         g = fullStraighten(g)      // تعديل ميل الكلام جوه الورقة (زي كام سكانر)
+        g = edgeClean(g)
         val tmp = File(outFile.path + ".tmp.jpg")
         Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 60))
         tmp.renameTo(outFile)

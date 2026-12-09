@@ -11,11 +11,15 @@ import android.view.View
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import org.opencv.core.Point
+import kotlin.math.abs
 import kotlin.math.hypot
 
 class EditActivity : AppCompatActivity() {
     private var pageId = 0L
+    private var swipeX = 0f
+    private var swipeY = 0f
     private lateinit var result: ImageView
+    private lateinit var counter: TextView
     private lateinit var corners: CornerView
     private lateinit var viewBar: LinearLayout
     private lateinit var editBar: LinearLayout
@@ -29,6 +33,14 @@ class EditActivity : AppCompatActivity() {
         val d = { v: Int -> Ui.dp(this, v) }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF111827.toInt()); layoutDirection = View.LAYOUT_DIRECTION_RTL }
 
+        // شريط الصفحات: تتنقل من جوه الصفحة نفسها من غير ما ترجع للشبكة
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(d(8), d(8), d(8), d(4)) }
+        top.addView(Ui.bigButton(this, "السابقة", 0xFF374151.toInt(), 14f).apply { setOnClickListener { step(-1) } }, Ui.lp(0, d(44), 1f, d(2)))
+        counter = TextView(this).apply { textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD }
+        top.addView(counter, Ui.lp(0, -2, 1.4f, d(2)))
+        top.addView(Ui.bigButton(this, "التالية", 0xFF374151.toInt(), 14f).apply { setOnClickListener { step(1) } }, Ui.lp(0, d(44), 1f, d(2)))
+        root.addView(top, Ui.lp(-1, -2))
+
         val frame = FrameLayout(this)
         result = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setBackgroundColor(0xFF111827.toInt()) }
         frame.addView(result, FrameLayout.LayoutParams(-1, -1))
@@ -36,6 +48,17 @@ class EditActivity : AppCompatActivity() {
         frame.addView(corners, FrameLayout.LayoutParams(-1, -1))
         busy = ProgressBar(this)
         frame.addView(busy, FrameLayout.LayoutParams(d(56), d(56), Gravity.CENTER))
+        // سحب الصورة يمين/شمال = الصفحة اللي قبل أو اللي بعد
+        result.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { swipeX = e.x; swipeY = e.y; true }
+                MotionEvent.ACTION_UP -> {
+                    val dx = e.x - swipeX; val dy = e.y - swipeY
+                    if (abs(dx) > d(60) && abs(dx) > abs(dy) * 1.5f) { step(if (dx < 0) 1 else -1); true } else false
+                }
+                else -> true
+            }
+        }
         root.addView(frame, Ui.lp(-1, 0, 1f))
 
         viewBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(6), d(6), d(6), d(10)) }
@@ -71,6 +94,7 @@ class EditActivity : AppCompatActivity() {
 
     private fun showResult() {
         if (!PageStore.pages.contains(pageId)) { finish(); return }
+        counter.text = Ui.ar("${PageStore.pages.indexOf(pageId) + 1} / ${PageStore.pages.size}")
         val st = PageStore.state(pageId)
         busy.visibility = if (st == PageStore.PROCESSING) View.VISIBLE else View.GONE
         if (corners.visibility == View.VISIBLE) return
@@ -85,6 +109,20 @@ class EditActivity : AppCompatActivity() {
             result.alpha = 0.4f
             if (st == PageStore.ERROR) Toast.makeText(this, "الصفحة دي محتاجة تعديل الأركان يدوي", Toast.LENGTH_LONG).show()
         }
+    }
+
+    /** التنقل بين الصفحات من جوه الصفحة نفسها */
+    private fun step(dir: Int) {
+        if (corners.visibility == View.VISIBLE) return
+        val i = PageStore.pages.indexOf(pageId)
+        if (i < 0) return
+        val j = i + dir
+        if (j < 0 || j >= PageStore.pages.size) {
+            Toast.makeText(this, if (dir > 0) "دي آخر صفحة" else "دي أول صفحة", Toast.LENGTH_SHORT).show()
+            return
+        }
+        pageId = PageStore.pages[j]
+        showResult()
     }
 
     private fun startEdit() {

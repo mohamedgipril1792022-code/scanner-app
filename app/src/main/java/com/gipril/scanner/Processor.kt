@@ -92,6 +92,7 @@ object Processor {
                 val small = Bitmap.createScaledBitmap(bmp, ww, wh, true)
                 val rgba = Mat(); Utils.bitmapToMat(small, rgba); small.recycle()
                 val g = Mat(); Imgproc.cvtColor(rgba, g, Imgproc.COLOR_RGBA2GRAY)
+                rgba.release()
                 Imgproc.morphologyEx(g, g, Imgproc.MORPH_CLOSE, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(15.0, 15.0)))
                 Imgproc.GaussianBlur(g, g, Size(5.0, 5.0), 0.0)
                 val b = Mat(); Imgproc.threshold(g, b, 0.0, 255.0, Imgproc.THRESH_BINARY + Imgproc.THRESH_OTSU)
@@ -174,6 +175,7 @@ object Processor {
         val mtx = Imgproc.getPerspectiveTransform(src, dst)
         val out = Mat()
         Imgproc.warpPerspective(img, out, mtx, Size(w.toDouble(), h.toDouble()), Imgproc.INTER_CUBIC, Core.BORDER_REPLICATE)
+        src.release(); dst.release(); mtx.release()
         return out
     }
 
@@ -184,20 +186,25 @@ object Processor {
         val sm = Mat(); Imgproc.resize(g, sm, Size(), 0.25, 0.25, Imgproc.INTER_AREA)
         val bg = Mat()
         Imgproc.morphologyEx(sm, bg, Imgproc.MORPH_CLOSE, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(9.0, 9.0)))
+        sm.release()
         Imgproc.medianBlur(bg, bg, 7)
         Imgproc.GaussianBlur(bg, bg, Size(0.0, 0.0), 1.5)
         Imgproc.resize(bg, bg, g.size(), 0.0, 0.0, Imgproc.INTER_CUBIC)
         val n = Mat(); Core.divide(g, bg, n, 255.0)
+        g.release(); bg.release()
         // درجات الألوان على الدقة الأصلية (بتحافظ على الخطوط الرفيعة زي الإطار)
         val f = Mat(); n.convertTo(f, CvType.CV_32F, 1.0 / 255)
+        n.release()
         Core.subtract(f, Scalar(0.25), f); Core.multiply(f, Scalar(1.0 / 0.67), f)
         Core.max(f, Scalar(0.0), f); Core.min(f, Scalar(1.0), f)
         val s = targetW.toDouble() / f.cols()
         Imgproc.resize(f, f, Size(), s, s, if (s > 1) Imgproc.INTER_CUBIC else Imgproc.INTER_AREA)
         val bl = Mat(); Imgproc.GaussianBlur(f, bl, Size(0.0, 0.0), 1.2)
         Core.addWeighted(f, 1.5, bl, -0.5, 0.0, f)
+        bl.release()
         Core.max(f, Scalar(0.0), f); Core.min(f, Scalar(1.0), f)
         val out = Mat(); f.convertTo(out, CvType.CV_8U, 255.0)
+        f.release()
         return out
     }
 
@@ -592,27 +599,62 @@ object Processor {
 
     fun fullStraighten(gray: Mat): Mat {
         var g = deskew(gray)
+        if (g !== gray) gray.release()
         val useMargins = verticalLines(g).first.isEmpty()
-        for (i in 0 until 2) g = straighten(g, useMargins) ?: break
-        return curveFix(sideFix(frameFix(g)))
+        for (i in 0 until 2) {
+            val st = straighten(g, useMargins) ?: break
+            if (st !== g) g.release()
+            g = st
+        }
+        val fr = frameFix(g); if (fr !== g) g.release(); g = fr
+        val sd = sideFix(g); if (sd !== g) g.release(); g = sd
+        val cv = curveFix(g); if (cv !== g) g.release()
+        return cv
     }
 
     // ---------- الكل مع بعض ----------
+    /** أقصى ضلع للمعالجة حسب الذاكرة المتاحة للبرنامج (largeHeap) */
+    fun maxSide(): Int {
+        val mb = Runtime.getRuntime().maxMemory() / (1024 * 1024)
+        return when {
+            mb >= 384 -> 3000
+            mb >= 256 -> 2600
+            mb >= 160 -> 2200
+            else -> 1800
+        }
+    }
+
     /** يرجّع الأركان المستخدمة (نِسَب). manual != null يعني المستخدم عدّل الأركان بنفسه */
     fun process(orig: File, outFile: File, manual: Array<Point>?): Array<Point> {
-        val bmp = loadOriented(orig, 3200)   // دقة أعلى = كلام أوضح
+        return try {
+            processAt(orig, outFile, manual, maxSide())
+        } catch (e: OutOfMemoryError) {
+            // ذاكرة قليلة: نجرب تاني بدقة أقل بدل ما الصفحة تفضل فاشلة
+            System.gc()
+            processAt(orig, outFile, manual, maxSide() / 2)
+        }
+    }
+
+    private fun processAt(orig: File, outFile: File, manual: Array<Point>?, side: Int): Array<Point> {
+        val bmp = loadOriented(orig, side)
         val q = manual?.let { order(it.toList()) } ?: detect(bmp)
         val rgba = Mat(); Utils.bitmapToMat(bmp, rgba)
         val qa = Array(4) { Point(q[it].x * bmp.width, q[it].y * bmp.height) }
         bmp.recycle()
         val warped = warp(rgba, qa); rgba.release()
-        var g = edgeClean(autoRotate(trim(enhance(warped), 0.006)), 0.08); warped.release()
-        val p = (0.08 * g.cols()).toInt()
-        val padded = Mat(); Core.copyMakeBorder(g, padded, p, p, p, p, Core.BORDER_CONSTANT, Scalar(255.0))
-        g = fullStraighten(padded)      // تعديل الميل والإطار من غير ما يتقص حاجة من الأركان
-        g = cropContent(g)
+        val enh = enhance(warped); warped.release()
+        val tr = trim(enh, 0.006); enh.release()
+        val rot = autoRotate(tr); if (rot !== tr) tr.release()
+        val cl = edgeClean(rot, 0.08); if (cl !== rot) rot.release()
+        val p = (0.08 * cl.cols()).toInt()
+        val padded = Mat(); Core.copyMakeBorder(cl, padded, p, p, p, p, Core.BORDER_CONSTANT, Scalar(255.0))
+        cl.release()
+        var g = fullStraighten(padded)      // تعديل الميل والإطار من غير ما يتقص حاجة من الأركان
+        padded.release()
+        val cs = cropContent(g); if (cs !== g) g.release(); g = cs
         val tmp = File(outFile.path + ".tmp.jpg")
-        Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 55, Imgcodecs.IMWRITE_JPEG_OPTIMIZE, 1))
+        Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 78, Imgcodecs.IMWRITE_JPEG_OPTIMIZE, 1))
+        g.release()
         tmp.renameTo(outFile)
         return q
     }

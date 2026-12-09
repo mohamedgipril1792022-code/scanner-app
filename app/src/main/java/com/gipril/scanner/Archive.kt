@@ -28,7 +28,17 @@ object Archive {
     }
 
     fun defaultName(id: Long): String =
-        "مسح " + SimpleDateFormat("yyyy-MM-dd HH-mm", Locale.US).format(Date(id))
+        "سكانر " + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(id))
+
+    /** اسم افتراضي مش مكرر: «سكانر 2026-12-09»، ولو موجود يبقى «سكانر 2026-12-09 2» */
+    fun uniqueName(id: Long): String {
+        val base = defaultName(id)
+        val used = list().map { it.name }.toSet()
+        if (base !in used) return base
+        var i = 2
+        while ("$base $i" in used) i++
+        return "$base $i"
+    }
 
     fun list(): List<Doc> = (root.listFiles()?.filter { it.isDirectory && File(it, "doc.pdf").exists() } ?: emptyList())
         .mapNotNull { d -> d.name.toLongOrNull()?.let { Doc(it, d) } }
@@ -52,15 +62,20 @@ object Archive {
         if (scans.isEmpty()) return null
         val dir = File(root, id.toString()).apply { mkdirs() }
         val doc = Doc(id, dir)
+        if (!File(dir, "name.txt").exists()) doc.name = uniqueName(id)
         val tmp = File(dir, "doc.pdf.tmp")
         PdfMaker.make(scans, tmp); tmp.renameTo(doc.pdf)
         File(dir, "pages.txt").writeText(scans.size.toString())
-        try {
-            val o = BitmapFactory.Options().apply { inSampleSize = 8 }
-            BitmapFactory.decodeFile(scans[0].path, o)?.let { b ->
-                doc.thumb.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 70, it) }
-            }
-        } catch (_: Exception) {}
+        // المصغّر يتعمل في الخلفية مش على الـmain thread
+        Thread {
+            try {
+                val o = BitmapFactory.Options().apply { inSampleSize = 8 }
+                BitmapFactory.decodeFile(scans[0].path, o)?.let { b ->
+                    doc.thumb.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 70, it) }
+                    b.recycle()
+                }
+            } catch (_: Exception) {}
+        }.start()
         return doc
     }
 

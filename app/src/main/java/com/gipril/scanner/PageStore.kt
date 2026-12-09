@@ -60,7 +60,7 @@ object PageStore {
     fun saveToArchive(): Archive.Doc? {
         val d = Archive.save(doneScans()) ?: return null
         Archive.sessionDocId = d.id
-        d.name = Archive.sessionName ?: Archive.defaultName(d.id)
+        Archive.sessionName?.let { d.name = it }
         return d
     }
 

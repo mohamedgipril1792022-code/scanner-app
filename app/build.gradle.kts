@@ -8,7 +8,9 @@ plugins {
 }
 
 // رقم النسخة: يتغير مع كل تحديث
-val versionNo = 12
+val versionNo = 13
+// فلاج البناء: abi32 = نسخة 32-بت (الأصل 64-بت)
+val abi32 = (project.findProperty("abi32") as String?) == "true"
 val buildDate: String = ZonedDateTime.now(ZoneId.of("Africa/Cairo"))
     .format(DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm"))
 
@@ -20,11 +22,13 @@ android {
         applicationId = "com.gipril.scanner"
         minSdk = 24
         targetSdk = 34
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionCode = (project.findProperty("vc") as String?)?.toInt()
+            ?: (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "$versionNo"
         buildConfigField("int", "VERSION_NO", "$versionNo")
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        // نسخة 64-بت لوحدها بتصغّر الملف من ~35 ميجا لحوالي 18
+        ndk { abiFilters += if (abi32) listOf("armeabi-v7a") else listOf("arm64-v8a") }
     }
 
     signingConfigs {

@@ -151,6 +151,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
         handleIncoming(intent)
         Updater.check(this, true)
+        monthlyCheck()
     }
 
     private lateinit var nameBar: TextView
@@ -180,7 +181,39 @@ class MainActivity : AppCompatActivity() {
 
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
 
-    private fun currentName() = Archive.sessionName ?: Archive.defaultName(Archive.sessionDocId ?: System.currentTimeMillis())
+    private fun currentName() = Archive.sessionName
+        ?: Archive.sessionDocId?.let { id -> Archive.list().firstOrNull { it.id == id }?.name }
+        ?: Archive.uniqueName(System.currentTimeMillis())
+
+    /** تنبيه شهري: ملفات الشهر اللي فات بتتعرض عليه قبل ما يقرر يمسحها */
+    private fun monthlyCheck() {
+        val prefs = getSharedPreferences("scanner", MODE_PRIVATE)
+        val now = java.util.Calendar.getInstance()
+        val stamp = SimpleDateFormat("yyyy-MM", Locale.US).format(now.time)
+        if (prefs.getString("warned_month", "") == stamp) return
+        val prev = (now.clone() as java.util.Calendar).apply { add(java.util.Calendar.MONTH, -1) }
+        val pm = SimpleDateFormat("yyyy-MM", Locale.US).format(prev.time)
+        val old = Archive.list().filter { SimpleDateFormat("yyyy-MM", Locale.US).format(Date(it.id)) == pm }
+        prefs.edit().putString("warned_month", stamp).apply()
+        if (old.isEmpty()) return
+        AlertDialog.Builder(this)
+            .setTitle("تنبيه آخر الشهر")
+            .setMessage(Ui.ar("فيه ${old.size} ملف من شهر $pm لسه في الفهرس.\nمش بيتمسح أي حاجة غير لما توافق."))
+            .setPositiveButton("افتح الفهرس") { _, _ -> startActivity(Intent(this, ArchiveActivity::class.java)) }
+            .setNeutralButton("امسحهم") { _, _ -> confirmDeleteOld(old) }
+            .setNegativeButton("سيبهم", null)
+            .show()
+    }
+
+    private fun confirmDeleteOld(old: List<Archive.Doc>) {
+        AlertDialog.Builder(this)
+            .setMessage(Ui.ar("متأكد؟ ${old.size} ملف هيتشالوا من الفهرس نهائي."))
+            .setPositiveButton("امسح") { _, _ ->
+                old.forEach { Archive.delete(it) }
+                toast(Ui.ar("اتمسحوا ${old.size} ملف"))
+            }
+            .setNegativeButton("لأ", null).show()
+    }
 
     private fun editName(after: (String) -> Unit) {
         Sharer.askName(this, "اسم الملف", currentName(), "حفظ") { n ->

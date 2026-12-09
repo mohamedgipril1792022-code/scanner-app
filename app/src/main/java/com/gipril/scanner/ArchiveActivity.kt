@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.util.LruCache
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +24,8 @@ class ArchiveActivity : AppCompatActivity() {
     private val adapter = DocsAdapter()
     private lateinit var empty: TextView
     private lateinit var search: EditText
+    private val thumbPool = java.util.concurrent.Executors.newFixedThreadPool(2)
+    private val thumbCache = LruCache<Long, android.graphics.Bitmap>(40)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,6 +71,8 @@ class ArchiveActivity : AppCompatActivity() {
     }
 
     override fun onResume() { super.onResume(); load() }
+
+    override fun onDestroy() { super.onDestroy(); thumbPool.shutdownNow() }
 
     private fun load() {
         val q = search.text.toString().trim()
@@ -129,7 +134,16 @@ class ArchiveActivity : AppCompatActivity() {
             val kb = doc.pdf.length() / 1024
             val size = if (kb > 1024) String.format(Locale.US, "%.1f ميجا", kb / 1024.0) else "$kb كيلو"
             h.sub.text = Ui.ar("${doc.pages} صفحة · $size · $date")
-            h.img.setImageBitmap(if (doc.thumb.exists()) BitmapFactory.decodeFile(doc.thumb.path) else null)
+            h.img.tag = doc.id
+            val cached = thumbCache.get(doc.id)
+            if (cached != null) h.img.setImageBitmap(cached) else {
+                h.img.setImageBitmap(null)
+                thumbPool.execute {
+                    val b = try { if (doc.thumb.exists()) BitmapFactory.decodeFile(doc.thumb.path) else null } catch (e: Exception) { null }
+                    if (b != null) thumbCache.put(doc.id, b)
+                    runOnUiThread { if (h.img.tag == doc.id) h.img.setImageBitmap(b) }
+                }
+            }
             h.row.setOnClickListener { actions(doc) }
         }
     }

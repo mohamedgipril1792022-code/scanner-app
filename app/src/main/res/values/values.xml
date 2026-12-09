@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">الماسح</string>
+    <string name="app_name">My Scanner</string>
     <style name="AppTheme" parent="Theme.AppCompat.Light.NoActionBar">
         <item name="colorPrimary">#1F3A5F</item>
         <item name="colorPrimaryDark">#1F3A5F</item>

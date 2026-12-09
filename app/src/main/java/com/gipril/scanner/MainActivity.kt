@@ -49,7 +49,7 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Ui.NAVY); setPadding(d(16), d(14), d(16), d(14))
         }
         top.addView(TextView(this).apply {
-            text = "الماسح"; textSize = 22f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+            text = "My Scanner"; textSize = 22f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
         }, Ui.lp(0, -2, 1f))
         top.addView(TextView(this).apply {
             text = Ui.versionLabel(); textSize = 13f; setTextColor(0xFFC9D6E8.toInt())

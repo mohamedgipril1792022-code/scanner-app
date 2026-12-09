@@ -1,0 +1,30 @@
+name: Scanner 14 to main
+
+on:
+  push:
+    branches: [commit14]
+    paths: [".github/workflows/commit14.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  commit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply fixes
+        run: |
+          echo 'H4sICFbrGWsCA2ZpeDE0LmRpZmYArVVfT9tWFH/3pzgyL7YSXyfkH6UkEAjRkIChkXbaXqob+zrc4tiW7VCyqQ+jUHVoX2KqNP6MFqGum9gnufk2O9c2JJSsKlL9cH3+n3N/5xzb5o4DhtHjMVDzu9Vma2OV9G3ojmmFezbbhzKza92uQ4hTdBgt1aBYKFTLZcUwjElPJZfL3fFeWgKjmC9DTh5LS4oxA+JkdDg6Eifig3in5GZgYwjbFvU8FiqggDgVV6PXaHMkLkC8RfISBW9Gx+JS6j4g8Q+MDsW5+JhIr9J4b9DoYB5GB+IjiHMUHGCCP1D/G7LiWlyOjkeHWWpJpvJTJI/F34lcvEfdL8ieoQ5DH4m/MMTV6JU4g61WG8Q16n9FDUrPsfYTcSoZmetYXIgrWTLBG9iTkNIgMLsD7tqkF1LbZWQ3jhCfaeIM6G6VWoVKjZBquVqt1Oy7QE91TDGfqpLwz+VrkJMHMoE76HEvgp8VeCnRNk2QwI2OUmhe473eizPE8Rjv+G8CLwJxDaNXEr1z8U4CKf5UjD3qwh4LI+57mz7UoVhScvdk5SQBgnqIaF2kKJ/K5orf54F2eWkWrW6SQmnWwAafg5bYvcX+HkK1nMh0BWTwGxctCP3nzIqJg5hthX7AwnioqYla1YFGsB2H3Ost6lCvgxqHA6amERKAWjRm85kJRvvR91gi6/A+I57/QpOSNZv4jqY2nZBb1FyhPPRVXb/f3Si0zD7lnvmc7lHT8vtmjwchd80onWlzA5VNK+Z7PB5iT7JOPdQtmw6rYtVqdoWQYmWuYtHa/el4cODx9DzYVU5X+ZEcr+RE1nJpFMGkHcxDMwhW/H5A4xuZpssBnHwiFi9Ta7cX+gPPXvFdP9SecLLZfPqD/lgqt6htY7c0WytW9Tzgq5y+bjl9HPDlmIz9gKDrU85eaB22HydEvMMjneCN3SHWYUzWEaMNjoQ6+Y1SHyfibf4TQ9XsrJNUJKOlhSYn+f6btc4qFhsPA+ZQS5p2MpK0VtvNJ+udZ8vfrreU3LR842/gV842BiUPiKgbaIU8GLN5KDqTkH0BTjClboyYLfw67TJX0+8UXyx9Wnxhv91eedSqrs6R2F/zYu2zGxWyyMSlHdy+yH7f/XRWpxpl2+JU7K5lFQmxqVV2rO5ntmV6mCm7Md0w/c1V5W+uKn9zsLAoa83AqatFUlCBeZYvp7iuDmLHmFMXG2iH8fxBaLGokU7iQpR+lzzaZ3UVUz+TlNqYnMgFMzVqpMP0fy7joRo7QOYwdFlmj9vZ2WFoDwENmRfX1YQlt1tL1nlvJyabvlxf31umodoYT8MCj1k/C2XJJm+FvE/DodqYKbZLzUp7wZQWX+DRouHuPa//APX0QnuhCAAA' | base64 -d | gunzip > /tmp/fix14.diff
+          git apply -v /tmp/fix14.diff
+          git diff --stat
+      - name: Commit and push to main
+        run: |
+          git config user.name "scanner-build"
+          git config user.email "scanner-build@users.noreply.github.com"
+          git add -A
+          git commit -m "نسخة 14: اسم التطبيق My Scanner"
+          git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" HEAD:main

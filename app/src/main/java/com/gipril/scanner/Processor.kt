@@ -201,6 +201,59 @@ object Processor {
         return out
     }
 
+    // ---------- التدوير التلقائي ----------
+    private fun linesScore(ink: Mat): Double {
+        val r = Mat(); Core.reduce(ink, r, 1, Core.REDUCE_SUM, CvType.CV_64F)
+        val m = MatOfDouble(); val sd = MatOfDouble(); Core.meanStdDev(r, m, sd)
+        return sd.get(0, 0)[0] / (m.get(0, 0)[0] + 1e-6)
+    }
+
+    /** موجب = الصفحة معدولة (خط الكتابة التقيل بيبقى في النص التحتاني من السطر) */
+    private fun upDownScore(ink: Mat): Double {
+        val h = ink.rows(); val w = ink.cols()
+        val blob = Mat()
+        Imgproc.morphologyEx(ink, blob, Imgproc.MORPH_CLOSE, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(25.0, 1.0)))
+        val labels = Mat(); val stats = Mat(); val cent = Mat()
+        val n = Imgproc.connectedComponentsWithStats(blob, labels, stats, cent, 8, CvType.CV_32S)
+        var votes = 0.0
+        val prof = Mat()
+        for (k in 1 until n) {
+            val x = stats.get(k, Imgproc.CC_STAT_LEFT)[0].toInt(); val y = stats.get(k, Imgproc.CC_STAT_TOP)[0].toInt()
+            val cw = stats.get(k, Imgproc.CC_STAT_WIDTH)[0].toInt(); val ch = stats.get(k, Imgproc.CC_STAT_HEIGHT)[0].toInt()
+            if (cw < 0.15 * w || ch < 8 || ch > 0.06 * h) continue
+            Core.reduce(ink.submat(y, y + ch, x, x + cw), prof, 1, Core.REDUCE_SUM, CvType.CV_64F)
+            val p = DoubleArray(ch) { prof.get(it, 0)[0] }
+            if (p.sum() == 0.0) continue
+            var best = -1.0; var peak = 0
+            for (i in 0 until ch) {
+                val v = 0.25 * p[maxOf(0, i - 1)] + 0.5 * p[i] + 0.25 * p[minOf(ch - 1, i + 1)]
+                if (v > best) { best = v; peak = i }
+            }
+            val c = (peak + 0.5) / ch - 0.5
+            votes += Math.signum(c) * minOf(abs(c), 0.3) * cw
+        }
+        return votes / w
+    }
+
+    /** يلف الصفحة لوحدها لو متصورة بالعرض أو مقلوبة */
+    fun autoRotate(g: Mat): Mat {
+        val s = 1000.0 / g.cols()
+        val sm = Mat(); Imgproc.resize(g, sm, Size(), s, s, Imgproc.INTER_AREA)
+        val ink = Mat()
+        Imgproc.adaptiveThreshold(sm, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
+        val ink90 = Mat(); Core.rotate(ink, ink90, Core.ROTATE_90_CLOCKWISE)
+        val rot90 = linesScore(ink90) > linesScore(ink) * 1.15
+        val up = upDownScore(if (rot90) ink90 else ink)
+        val code = when {
+            rot90 && up > 0 -> Core.ROTATE_90_CLOCKWISE
+            rot90 -> Core.ROTATE_90_COUNTERCLOCKWISE
+            up < 0 -> Core.ROTATE_180
+            else -> return g
+        }
+        val out = Mat(); Core.rotate(g, out, code)
+        return out
+    }
+
     /** يقص الصفحة على حدود المحتوى بعد التعديل (زي كام سكانر) */
     fun cropContent(g: Mat, margin: Double = 0.03): Mat {
         val ink = Mat(); Imgproc.threshold(g, ink, 127.0, 255.0, Imgproc.THRESH_BINARY_INV)
@@ -553,7 +606,7 @@ object Processor {
         val qa = Array(4) { Point(q[it].x * bmp.width, q[it].y * bmp.height) }
         bmp.recycle()
         val warped = warp(rgba, qa); rgba.release()
-        var g = edgeClean(trim(enhance(warped), 0.006), 0.08); warped.release()
+        var g = edgeClean(autoRotate(trim(enhance(warped), 0.006)), 0.08); warped.release()
         val p = (0.08 * g.cols()).toInt()
         val padded = Mat(); Core.copyMakeBorder(g, padded, p, p, p, p, Core.BORDER_CONSTANT, Scalar(255.0))
         g = fullStraighten(padded)      // تعديل الميل والإطار من غير ما يتقص حاجة من الأركان

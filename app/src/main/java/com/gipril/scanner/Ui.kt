@@ -45,15 +45,22 @@ object Ui {
         LinearLayout.LayoutParams(w, h, weight).apply { setMargins(margin, margin, margin, margin) }
 
 
-    // ===== الشكل الجديد: داكن، كروت مدورة =====
-    const val BG = 0xFF0E1116.toInt()
-    const val CARD = 0xFF171C24.toInt()
-    const val CARD2 = 0xFF212936.toInt()
-    const val STROKE = 0xFF2A3442.toInt()
-    const val TEXT = 0xFFE9EFF7.toInt()
-    const val TEXT2 = 0xFF95A3B8.toInt()
+    // ===== الشكل الجديد: فاتح ونضيف (نسخة 16) =====
+    const val BG = 0xFFF4F6F9.toInt()
+    const val CARD = 0xFFFFFFFF.toInt()
+    const val CARD2 = 0xFFEEF2F7.toInt()
+    const val STROKE = 0xFFE2E8F0.toInt()
+    const val TEXT = 0xFF10233F.toInt()
+    const val TEXT2 = 0xFF64748B.toInt()
     const val ACCENT = 0xFF22C55E.toInt()
     const val ACCENT_DARK = 0xFF15A34A.toInt()
+    const val SOFT_GREEN = 0xFFE9FBF0.toInt()
+    const val SOFT_BLUE = 0xFFE8F5FE.toInt()
+    const val GREEN_TXT = 0xFF12803C.toInt()
+    const val BLUE_TXT = 0xFF0B7FBF.toInt()
+
+    /** كارت أبيض بحد رفيع وظل خفيف */
+    fun card(ctx: Context, radius: Int = 20, shadow: Int = 3): GradientDrawable = round(ctx, CARD, radius, STROKE)
 
     fun round(ctx: Context, color: Int, radius: Int = 18, strokeColor: Int = 0): GradientDrawable =
         GradientDrawable().apply {

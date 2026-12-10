@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">My Scanner</string>
-    <style name="AppTheme" parent="Theme.AppCompat.NoActionBar">
-        <item name="colorPrimary">#171C24</item>
-        <item name="colorPrimaryDark">#0E1116</item>
+    <style name="AppTheme" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="colorPrimary">#FFFFFF</item>
+        <item name="colorPrimaryDark">#F4F6F9</item>
         <item name="colorAccent">#22C55E</item>
-        <item name="android:windowBackground">#0E1116</item>
+        <item name="android:windowBackground">#F4F6F9</item>
+        <item name="android:statusBarColor">#F4F6F9</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
     </style>
     <style name="AppTheme.Full" parent="Theme.AppCompat.NoActionBar">
         <item name="android:windowFullscreen">true</item>

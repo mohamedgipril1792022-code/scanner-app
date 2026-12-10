@@ -49,14 +49,13 @@ class MainActivity : AppCompatActivity() {
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(d(20), d(18), d(20), d(8))
+            setPadding(d(22), d(20), d(22), d(2))
         }
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        brand.addView(Ui.label(this, "My Scanner", 24f, Ui.TEXT, true))
-        brand.addView(Ui.label(this, "امسح، رتّب، وابعت في ثواني", 13f, Ui.TEXT2).apply { setPadding(0, d(3), 0, 0) })
+        brand.addView(Ui.label(this, "My Scanner", 22f, Ui.TEXT, true))
         top.addView(brand, Ui.lp(0, -2, 1f))
-        val ver = Ui.label(this, Ui.versionLabel(), 12f, Ui.TEXT2).apply {
-            background = Ui.round(this@MainActivity, Ui.CARD2, 20)
+        val ver = Ui.label(this, Ui.versionLabel(), 11f, Ui.TEXT2).apply {
+            background = Ui.round(this@MainActivity, Ui.CARD, 20, Ui.STROKE)
             setPadding(d(12), d(9), d(12), d(9))
             isClickable = true
             isFocusable = true
@@ -70,55 +69,73 @@ class MainActivity : AppCompatActivity() {
         top.addView(ver)
         root.addView(top, Ui.lp(-1, -2))
 
-        // ===== الزرار الكبير: المسح =====
-        val scan = LinearLayout(this).apply {
+        // ===== كارت المسح: أيقونة + عنوان + زرار أخضر جوه الكارت =====
+        val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Ui.ACCENT_DARK, Ui.ACCENT)).apply { cornerRadius = d(26).toFloat() }
-            setPadding(d(20), d(16), d(20), d(16))
+            background = Ui.card(this@MainActivity, 24)
+            elevation = d(3).toFloat()
+            setPadding(d(18), d(18), d(18), d(18))
             isClickable = true
             isFocusable = true
+            setOnClickListener { openCamera() }
         }
-        scan.addView(Ui.label(this, "\uD83D\uDCF7", 30f, Color.WHITE).apply { gravity = Gravity.CENTER })
-        scan.addView(Ui.label(this, "امسح ورقة جديدة", 21f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER; setPadding(0, d(6), 0, 0)
-        })
-        scan.addView(Ui.label(this, "الكاميرا بتقص وبتظبط لوحدها", 13f, 0xFFDCFCE7.toInt()).apply {
-            gravity = Gravity.CENTER; setPadding(0, d(4), 0, 0)
-        })
-        scan.setOnClickListener { openCamera() }
-        root.addView(scan, Ui.lp(-1, d(128), 0f, d(14)))
+        val heroRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val heroIcon = Ui.label(this, "\uD83D\uDCF7", 22f, Ui.GREEN_TXT).apply {
+            gravity = Gravity.CENTER
+            background = Ui.round(this@MainActivity, Ui.SOFT_GREEN, 19)
+        }
+        heroRow.addView(heroIcon, Ui.lp(d(56), d(56)))
+        val heroTxt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(d(14), 0, 0, 0) }
+        heroTxt.addView(Ui.label(this, "امسح ورقة جديدة", 19f, Ui.TEXT, true))
+        heroTxt.addView(Ui.label(this, "الكاميرا بتقص وبتظبط لوحدها", 12f, Ui.TEXT2).apply { setPadding(0, d(4), 0, 0) })
+        heroRow.addView(heroTxt, Ui.lp(0, -2, 1f))
+        hero.addView(heroRow, Ui.lp(-1, -2))
+        val scanBtn = Ui.pill(this, "امسح دلوقتي", Ui.ACCENT, Color.WHITE, 15f)
+        scanBtn.setOnClickListener { openCamera() }
+        val scanLp = Ui.lp(-1, d(50)); scanLp.topMargin = d(14)
+        hero.addView(scanBtn, scanLp)
+        root.addView(hero, Ui.lp(-1, -2, 0f, d(12)))
 
-        // ===== صف صغير: من الموبايل + الفهرس =====
-        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val fromPhone = Ui.tile(this, "صور من الموبايل", "اختار صور جاهزة", "\uD83D\uDDBC", Ui.CARD, Ui.TEXT, 18, true)
-        fromPhone.setOnClickListener { pickImages.launch("image/*") }
-        row2.addView(fromPhone, Ui.lp(0, d(72), 1f, d(5)))
-        val toArchive = Ui.tile(this, "الفهرس", "كل الملفات المحفوظة", "\uD83D\uDCC1", Ui.CARD, Ui.TEXT, 18, true)
-        toArchive.setOnClickListener { startActivity(Intent(this@MainActivity, ArchiveActivity::class.java)) }
-        row2.addView(toArchive, Ui.lp(0, d(72), 1f, d(5)))
-        root.addView(row2, Ui.lp(-1, -2))
+        // ===== صف واحد: من الموبايل + واتساب + تليجرام =====
+        val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val fromPhone = Ui.pill(this, "من الموبايل", Ui.CARD, Ui.TEXT, 13.5f).apply {
+            background = Ui.round(this@MainActivity, Ui.CARD, 15, Ui.STROKE)
+            setOnClickListener { pickImages.launch("image/*") }
+        }
+        quick.addView(fromPhone, Ui.lp(0, d(52), 1f, d(4)))
+        val wa = Ui.pill(this, "واتساب", Ui.SOFT_GREEN, Ui.GREEN_TXT, 13.5f)
+        wa.setOnClickListener { share(Sharer.WHATSAPP, "واتساب") }
+        quick.addView(wa, Ui.lp(0, d(52), 1f, d(4)))
+        val tg = Ui.pill(this, "تليجرام", Ui.SOFT_BLUE, Ui.BLUE_TXT, 13.5f)
+        tg.setOnClickListener { share(Sharer.TELEGRAM, "تليجرام") }
+        quick.addView(tg, Ui.lp(0, d(52), 1f, d(4)))
+        root.addView(quick, Ui.lp(-1, -2))
 
         // ===== كارت المستند الحالي =====
         docCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = Ui.round(this@MainActivity, Ui.CARD, 20, Ui.STROKE)
-            setPadding(d(16), d(14), d(16), d(14))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.card(this@MainActivity, 18)
+            elevation = d(2).toFloat()
+            setPadding(d(16), d(13), d(16), d(13))
             isClickable = true
             isFocusable = true
             setOnClickListener { editName {} }
         }
-        docName = Ui.label(this, "", 17f, Ui.TEXT, true)
-        docSub = Ui.label(this, "", 13f, Ui.TEXT2).apply { setPadding(0, d(5), 0, 0) }
-        docCard.addView(docName)
-        docCard.addView(docSub)
-        root.addView(docCard, Ui.lp(-1, -2, 0f, d(6)))
+        val docCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        docName = Ui.label(this, "", 16f, Ui.TEXT, true)
+        docSub = Ui.label(this, "", 12f, Ui.TEXT2).apply { setPadding(0, d(4), 0, 0) }
+        docCol.addView(docName)
+        docCol.addView(docSub)
+        docCard.addView(docCol, Ui.lp(0, -2, 1f))
+        docCard.addView(Ui.label(this, "\u2039", 22f, 0xFFB6C2D2.toInt()))
+        val docLp = Ui.lp(-1, -2); docLp.topMargin = d(12)
+        root.addView(docCard, docLp)
 
         // ===== شبكة الصفحات =====
         val frame = FrameLayout(this)
         grid = RecyclerView(this).apply {
-            layoutManager = GridLayoutManager(this@MainActivity, 3)
+            layoutManager = GridLayoutManager(this@MainActivity, 2)
             adapter = this@MainActivity.adapter
             setPadding(d(10), d(6), d(10), d(6))
             clipToPadding = false
@@ -347,7 +364,7 @@ class MainActivity : AppCompatActivity() {
                 background = GradientDrawable().apply { setColor(Ui.CARD); cornerRadius = d(16).toFloat(); setStroke(d(1), Ui.STROKE) }
                 setPadding(d(4), d(4), d(4), d(4))
             }
-            box.layoutParams = RecyclerView.LayoutParams(-1, d(170)).apply { setMargins(d(5), d(5), d(5), d(5)) }
+            box.layoutParams = RecyclerView.LayoutParams(-1, d(240)).apply { setMargins(d(6), d(6), d(6), d(6)) }
             val img = ImageView(c).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
             box.addView(img, FrameLayout.LayoutParams(-1, -1))
             val busy = ProgressBar(c)

@@ -35,10 +35,10 @@ class EditActivity : AppCompatActivity() {
 
         // شريط الصفحات: تتنقل من جوه الصفحة نفسها من غير ما ترجع للشبكة
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(d(8), d(8), d(8), d(4)) }
-        top.addView(Ui.pill(this, "السابقة", Ui.CARD2, Color.WHITE, 14f).apply { setOnClickListener { step(-1) } }, Ui.lp(0, d(44), 1f, d(2)))
-        counter = TextView(this).apply { textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD }
+        top.addView(Ui.pill(this, "السابقة", Ui.CARD2, Ui.TEXT, 14f).apply { setOnClickListener { step(-1) } }, Ui.lp(0, d(44), 1f, d(2)))
+        counter = TextView(this).apply { textSize = 15f; setTextColor(Ui.TEXT); gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD }
         top.addView(counter, Ui.lp(0, -2, 1.4f, d(2)))
-        top.addView(Ui.pill(this, "التالية", Ui.CARD2, Color.WHITE, 14f).apply { setOnClickListener { step(1) } }, Ui.lp(0, d(44), 1f, d(2)))
+        top.addView(Ui.pill(this, "التالية", Ui.CARD2, Ui.TEXT, 14f).apply { setOnClickListener { step(1) } }, Ui.lp(0, d(44), 1f, d(2)))
         root.addView(top, Ui.lp(-1, -2))
 
         val frame = FrameLayout(this)
@@ -63,7 +63,7 @@ class EditActivity : AppCompatActivity() {
 
         viewBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(6), d(6), d(6), d(10)) }
         viewBar.addView(Ui.pill(this, "✂ تعديل الأركان", Ui.ACCENT_DARK, Color.WHITE, 15f).apply { setOnClickListener { startEdit() } }, Ui.lp(0, d(56), 1.4f, d(4)))
-        viewBar.addView(Ui.pill(this, "⟳ تدوير", Ui.CARD2, Color.WHITE, 15f).apply { setOnClickListener { PageStore.rotate(pageId); showResult() } }, Ui.lp(0, d(56), 1f, d(4)))
+        viewBar.addView(Ui.pill(this, "⟳ تدوير", Ui.CARD2, Ui.TEXT, 15f).apply { setOnClickListener { PageStore.rotate(pageId); showResult() } }, Ui.lp(0, d(56), 1f, d(4)))
         viewBar.addView(Ui.pill(this, "حذف", Ui.RED, Color.WHITE, 15f).apply {
             setOnClickListener {
                 AlertDialog.Builder(this@EditActivity).setMessage("تمسح الصفحة دي؟")
@@ -83,7 +83,7 @@ class EditActivity : AppCompatActivity() {
         editBar.addView(Ui.pill(this, "تلقائي", Ui.ACCENT_DARK, Color.WHITE, 15f).apply {
             setOnClickListener { PageStore.enqueue(pageId, null); endEdit() }
         }, Ui.lp(0, d(56), 1f, d(4)))
-        editBar.addView(Ui.pill(this, "إلغاء", Ui.CARD2, Color.WHITE, 15f).apply { setOnClickListener { endEdit() } }, Ui.lp(0, d(56), 1f, d(4)))
+        editBar.addView(Ui.pill(this, "إلغاء", Ui.CARD2, Ui.TEXT, 15f).apply { setOnClickListener { endEdit() } }, Ui.lp(0, d(56), 1f, d(4)))
         root.addView(editBar, Ui.lp(-1, -2))
 
         setContentView(root)

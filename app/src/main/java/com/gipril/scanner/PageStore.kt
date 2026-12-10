@@ -1,6 +1,9 @@
 package com.gipril.scanner
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -20,7 +23,8 @@ object PageStore {
     private val version = HashMap<Long, Int>()
     private val listeners = ArrayList<() -> Unit>()
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
+    // خيطين بدل خيط واحد: صفحتين يتعالجوا في نفس الوقت (أسرع من غير ضغط ذاكرة كبير)
+    private val worker = Executors.newFixedThreadPool(2)
     private var ready = false
 
     fun init(ctx: Context) {
@@ -144,14 +148,58 @@ object PageStore {
         }
     }
 
+    /**
+     * تدوير سريع: لو الصفحة المعالجة موجودة، بنلفها 90° على طول من غير ما نعيد
+     * المعالجة الكاملة (كشف أركان + تحسين + تعديل ميل). الأصل والأركان المحفوظة
+     * بيتلفوا معاها في الخلفية عشان أي تعديل بعد كده يبقى متسق. لو مفيش صفحة
+     * معالجة جاهزة بنرجع للمسار القديم (إعادة معالجة).
+     */
     fun rotate(id: Long) {
+        if (scan(id).exists() && state(id) == DONE) {
+            state[id] = PROCESSING; notifyChange()
+            worker.execute {
+                try {
+                    // 1) لف الصورة المعالجة الجاهزة (دي اللي المستخدم شايفها) — فوري
+                    val scanBmp = BitmapFactory.decodeFile(scan(id).path)
+                        ?: throw IllegalStateException("cannot decode scan")
+                    val m = Matrix().apply { postRotate(90f) }
+                    val rotated = Bitmap.createBitmap(scanBmp, 0, 0, scanBmp.width, scanBmp.height, m, true)
+                    scan(id).outputStream().use { rotated.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                    scanBmp.recycle(); rotated.recycle()
+                    // 2) لف الأصل في الخلفية عشان يفضل متسق مع المعالجة
+                    try {
+                        val bmp = Processor.loadOriented(orig(id), 3000)
+                        val r = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+                        orig(id).outputStream().use { r.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                        bmp.recycle(); r.recycle()
+                    } catch (e: Throwable) { Log.e("scanner", "rotate orig", e) }
+                    // 3) لف الأركان المحفوظة: 90° يمين => (x, y) -> (1 - y, x)
+                    try {
+                        quad(id)?.let { q ->
+                            val rotatedQuad = Array(4) { Point(1.0 - q[it].y, q[it].x) }
+                            quadFile(id).writeText(rotatedQuad.joinToString(",") { "${it.x},${it.y}" })
+                        }
+                    } catch (e: Throwable) { Log.e("scanner", "rotate quad", e) }
+                    state[id] = DONE
+                } catch (e: Throwable) {
+                    Log.e("scanner", "rotate fast", e)
+                    // فشل المسار السريع: إعادة معالجة كاملة كبديل آمن
+                    main.post { enqueue(id, null) }
+                    return@execute
+                }
+                version[id] = (version[id] ?: 0) + 1
+                notifyChange()
+            }
+            return
+        }
+        // مفيش صفحة معالجة جاهزة: المسار القديم (لف الأصل + إعادة معالجة)
         state[id] = PROCESSING; notifyChange()
         worker.execute {
             try {
                 val bmp = Processor.loadOriented(orig(id), 3000)
-                val m = android.graphics.Matrix().apply { postRotate(90f) }
-                val r = android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
-                orig(id).outputStream().use { r.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
+                val m = Matrix().apply { postRotate(90f) }
+                val r = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+                orig(id).outputStream().use { r.compress(Bitmap.CompressFormat.JPEG, 92, it) }
                 bmp.recycle(); r.recycle()
             } catch (e: Throwable) { Log.e("scanner", "rotate", e) }
         }

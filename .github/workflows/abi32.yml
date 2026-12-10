@@ -1,0 +1,49 @@
+name: Build 32-bit APK
+
+on:
+  push:
+    branches: [abi32]
+    paths: [".github/workflows/abi32.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.7"
+      - name: Download AI model (U2Net-p, 4.5 MB)
+        run: |
+          mkdir -p app/src/main/assets
+          curl -L --fail -o app/src/main/assets/u2netp.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+          echo "8e83ca70e441ab06c318d82300c84806  app/src/main/assets/u2netp.onnx" | md5sum -c
+      - name: Build 32-bit
+        run: gradle assembleRelease -Pabi32=true -Pvc=18 --stacktrace
+      - name: Rename APK
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Scanner-32bit.apk
+          V=$(grep -oP 'val versionNo = \K[0-9]+' app/build.gradle.kts)
+          echo "{\"version\": $V, \"date\": \"$(TZ=Africa/Cairo date +%%d-%%m-%%Y)\"}" > version.json
+          cat version.json
+      - name: Publish 32-bit prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: abi32
+          name: "My Scanner - نسخة 32-بت"
+          body: "نسخة 32-بت (armeabi-v7a) للموبايلات اللي مش بتاخد 64-بت"
+          prerelease: true
+          make_latest: false
+          files: |
+            Scanner-32bit.apk
+            version.json

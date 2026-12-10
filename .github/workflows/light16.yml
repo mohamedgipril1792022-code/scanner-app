@@ -1,0 +1,61 @@
+name: Build light 16 APK
+
+on:
+  push:
+    branches: [light16]
+    paths: [".github/workflows/light16.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: light16
+      - name: Apply light theme patch
+        env:
+          PATCH: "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"
+        run: |
+          echo "$PATCH" | base64 -d | gunzip > /tmp/light16.diff
+          git apply --verbose /tmp/light16.diff
+          git config user.name "gipril-bot"
+          git config user.email "gipril-bot@users.noreply.github.com"
+          git add -A
+          git commit -m "v16: light theme" || true
+          git push origin HEAD:light16
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.7"
+      - name: Download AI model (U2Net-p, 4.5 MB)
+        run: |
+          mkdir -p app/src/main/assets
+          curl -L --fail -o app/src/main/assets/u2netp.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+          echo "8e83ca70e441ab06c318d82300c84806  app/src/main/assets/u2netp.onnx" | md5sum -c
+      - name: Build 64-bit
+        run: gradle assembleRelease -Pvc=19 --stacktrace
+      - name: Rename APK
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Scanner-light16.apk
+          V=$(grep -oP 'val versionNo = \K[0-9]+' app/build.gradle.kts)
+          D=$(TZ=Africa/Cairo date +%d-%m-%Y)
+          printf '{"version": %s, "date": "%s"}\n' "$V" "$D" > version.json
+          cat version.json
+      - name: Publish preview (not latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: light16
+          name: "My Scanner 16 - light preview"
+          body: "Preview 16: light theme for home, index and page view. Not published to latest."
+          prerelease: true
+          make_latest: false
+          files: |
+            Scanner-light16.apk
+            version.json

@@ -23,9 +23,6 @@ object Processor {
     lateinit var net: CornerNet
     lateinit var seg: Segmenter
 
-    // آخر زاوية ميل لقاها deskew (عشان fullStraighten يقرر يعمل تمريرة تانية ولا لأ)
-    @Volatile private var lastDeskewAngle = 0.0
-
     // ---------- تحميل الصورة بالاتجاه الصحيح ----------
     fun loadOriented(f: File, maxSide: Int = 2400): Bitmap {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -183,7 +180,7 @@ object Processor {
     }
 
     // ---------- تبييض الخلفية وتسويد الكلام ----------
-    fun enhance(rgba: Mat, targetW: Int = 2000): Mat {
+    fun enhance(rgba: Mat, targetW: Int = 1600): Mat {
         val g = Mat(); Imgproc.cvtColor(rgba, g, Imgproc.COLOR_RGBA2GRAY)
         // الخلفية تتقاس محليًا علشان ظل الإيد أو الموبايل يتشال من غير بقع
         val sm = Mat(); Imgproc.resize(g, sm, Size(), 0.25, 0.25, Imgproc.INTER_AREA)
@@ -198,8 +195,7 @@ object Processor {
         // درجات الألوان على الدقة الأصلية (بتحافظ على الخطوط الرفيعة زي الإطار)
         val f = Mat(); n.convertTo(f, CvType.CV_32F, 1.0 / 255)
         n.release()
-        // تبييض أخف من الأول (0.18 بدل 0.25) عشان الحبر الخفيف / الرصاص ما يتمسحش
-        Core.subtract(f, Scalar(0.18), f); Core.multiply(f, Scalar(1.0 / 0.75), f)
+        Core.subtract(f, Scalar(0.25), f); Core.multiply(f, Scalar(1.0 / 0.67), f)
         Core.max(f, Scalar(0.0), f); Core.min(f, Scalar(1.0), f)
         val s = targetW.toDouble() / f.cols()
         Imgproc.resize(f, f, Size(), s, s, if (s > 1) Imgproc.INTER_CUBIC else Imgproc.INTER_AREA)
@@ -246,60 +242,20 @@ object Processor {
         return votes / w
     }
 
-    /** عدد السطور الطويلة الصالحة للتصويت على الاتجاه (نفس شروط upDownScore) */
-    private fun usableLineCount(ink: Mat): Int {
-        val h = ink.rows(); val w = ink.cols()
-        val blob = Mat()
-        Imgproc.morphologyEx(ink, blob, Imgproc.MORPH_CLOSE, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(25.0, 1.0)))
-        val labels = Mat(); val stats = Mat(); val cent = Mat()
-        val n = Imgproc.connectedComponentsWithStats(blob, labels, stats, cent, 8, CvType.CV_32S)
-        var count = 0
-        for (k in 1 until n) {
-            val cw = stats.get(k, Imgproc.CC_STAT_WIDTH)[0].toInt(); val ch = stats.get(k, Imgproc.CC_STAT_HEIGHT)[0].toInt()
-            if (cw < 0.15 * w || ch < 8 || ch > 0.06 * h) continue
-            count++
-        }
-        return count
-    }
-
-    /**
-     * يلف الصفحة لوحدها لو متصورة بالعرض أو مقلوبة.
-     * التعديل: بنقيس اتجاه الكتابة في الاتجاهين (0° و 180°) وبنقلب بس لو الفايز
-     * واضح بفرق كبير (|الفايز| > 0.02 والفرق > 0.01)؛ لو الإشارة ضعيفة أو
-     * السطور الصالحة أقل من 3 بنسيب الصفحة زي ما هي بدل ما نقلبها غلط.
-     * ده مهم للعربي بخط الإيد لأن تخمين الاتجاه فيه أضعف من المطبوع.
-     */
+    /** يلف الصفحة لوحدها لو متصورة بالعرض أو مقلوبة */
     fun autoRotate(g: Mat): Mat {
         val s = 1000.0 / g.cols()
         val sm = Mat(); Imgproc.resize(g, sm, Size(), s, s, Imgproc.INTER_AREA)
         val ink = Mat()
         Imgproc.adaptiveThreshold(sm, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
         val ink90 = Mat(); Core.rotate(ink, ink90, Core.ROTATE_90_CLOCKWISE)
-        val ink180 = Mat(); Core.rotate(ink, ink180, Core.ROTATE_180)
-        val ls0 = linesScore(ink)
-        val ls90 = linesScore(ink90)
-        // بالعرض؟ لازم فرق واضح (1.10) مش مجرد أفضلية بسيطة
-        val isLandscape = ls90 > ls0 * 1.10
-        val code: Int
-        if (isLandscape) {
-            // الاتجاهين الممكنين بالعرض: 90° يمين أو 90° شمال
-            val ink90Flip = Mat(); Core.rotate(ink90, ink90Flip, Core.ROTATE_180)
-            val upCw = upDownScore(ink90)
-            val upCcw = upDownScore(ink90Flip)
-            val lines = usableLineCount(ink90)
-            if (lines < 3) return g
-            val best = maxOf(upCw, upCcw)
-            if (best <= 0.02 || abs(upCw - upCcw) <= 0.01) return g
-            code = if (upCw > upCcw) Core.ROTATE_90_CLOCKWISE else Core.ROTATE_90_COUNTERCLOCKWISE
-        } else {
-            val up0 = upDownScore(ink)
-            val up180 = upDownScore(ink180)
-            val lines = usableLineCount(ink)
-            if (lines < 3) return g
-            val best = maxOf(up0, up180)
-            if (best <= 0.02 || abs(up0 - up180) <= 0.01) return g
-            if (up180 <= up0) return g
-            code = Core.ROTATE_180
+        val rot90 = linesScore(ink90) > linesScore(ink) * 1.15
+        val up = upDownScore(if (rot90) ink90 else ink)
+        val code = when {
+            rot90 && up > 0 -> Core.ROTATE_90_CLOCKWISE
+            rot90 -> Core.ROTATE_90_COUNTERCLOCKWISE
+            up < 0 -> Core.ROTATE_180
+            else -> return g
         }
         val out = Mat(); Core.rotate(g, out, code)
         return out
@@ -356,8 +312,7 @@ object Processor {
     }
 
     // ---------- تعديل الميل من السطور ----------
-    // أسرع: بحث بخطوة 0.5° على -12..+12 (49 تجربة بدل 121)
-    fun deskew(gray: Mat, maxDeg: Double = 12.0): Mat {
+    fun deskew(gray: Mat, maxDeg: Double = 15.0): Mat {
         val s = 600.0 / gray.cols()
         val g = Mat(); Imgproc.resize(gray, g, Size(), s, s, Imgproc.INTER_AREA)
         val ink = Mat()
@@ -372,9 +327,8 @@ object Processor {
             val mean = MatOfDouble(); val sd = MatOfDouble(); Core.meanStdDev(sums, mean, sd)
             val v = sd.get(0, 0)[0]
             if (v > best) { best = v; bestA = a }
-            a += 0.5
+            a += 0.25
         }
-        lastDeskewAngle = bestA
         if (abs(bestA) < 0.2) return gray
         val out = Mat()
         Imgproc.warpAffine(gray, out, Imgproc.getRotationMatrix2D(Point(gray.cols() / 2.0, gray.rows() / 2.0), bestA, 1.0),
@@ -647,9 +601,7 @@ object Processor {
         var g = deskew(gray)
         if (g !== gray) gray.release()
         val useMargins = verticalLines(g).first.isEmpty()
-        // تمريرة straighten واحدة تكفي غالباً؛ التانية بس لو الميل كان كبير (> 2°)
-        val passes = if (abs(lastDeskewAngle) > 2.0) 2 else 1
-        for (i in 0 until passes) {
+        for (i in 0 until 2) {
             val st = straighten(g, useMargins) ?: break
             if (st !== g) g.release()
             g = st
@@ -694,17 +646,14 @@ object Processor {
         val tr = trim(enh, 0.006); enh.release()
         val rot = autoRotate(tr); if (rot !== tr) tr.release()
         val cl = edgeClean(rot, 0.08); if (cl !== rot) rot.release()
-        // حشوة أصغر (3% بدل 8%) عشان الصفحة النهائية ما يبقاش حواليها إطار أبيض كبير
-        val p = (0.03 * cl.cols()).toInt()
+        val p = (0.08 * cl.cols()).toInt()
         val padded = Mat(); Core.copyMakeBorder(cl, padded, p, p, p, p, Core.BORDER_CONSTANT, Scalar(255.0))
         cl.release()
         var g = fullStraighten(padded)      // تعديل الميل والإطار من غير ما يتقص حاجة من الأركان
         padded.release()
-        // ملحوظة: اتلغى استدعاء cropContent() هنا عمداً — كان بيقص الورقة على حدود
-        // الحبر، فالورقة اللي فيها نص صفحة بس كانت بتطلع نص صفحة. الورقة الكاملة
-        // بتتحفظ زي ما هي (الدالة نفسها لسه موجودة لو احتجناها بعدين).
+        val cs = cropContent(g); if (cs !== g) g.release(); g = cs
         val tmp = File(outFile.path + ".tmp.jpg")
-        Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 88, Imgcodecs.IMWRITE_JPEG_OPTIMIZE, 1))
+        Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 78, Imgcodecs.IMWRITE_JPEG_OPTIMIZE, 1))
         g.release()
         tmp.renameTo(outFile)
         return q

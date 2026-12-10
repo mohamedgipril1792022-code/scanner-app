@@ -82,7 +82,6 @@ class CameraActivity : AppCompatActivity() {
             val pv = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
             capture = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-                .setFlashMode(ImageCapture.FLASH_MODE_AUTO)
                 .setTargetRotation(windowManager.defaultDisplay.rotation)
                 .build()
             provider.unbindAll()

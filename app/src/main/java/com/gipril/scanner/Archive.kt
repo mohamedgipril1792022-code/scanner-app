@@ -28,9 +28,9 @@ object Archive {
     }
 
     fun defaultName(id: Long): String =
-        "سكانر " + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(id))
+        "سكانر " + Ui.dateAr(Date(id))
 
-    /** اسم افتراضي مش مكرر: «سكانر 2026-12-09»، ولو موجود يبقى «سكانر 2026-12-09 2» */
+    /** اسم افتراضي مش مكرر: «سكانر ١٠_١٢_٢٠٢٦»، ولو موجود يبقى «سكانر ١٠_١٢_٢٠٢٦ 2» */
     fun uniqueName(id: Long): String {
         val base = defaultName(id)
         val used = list().map { it.name }.toSet()

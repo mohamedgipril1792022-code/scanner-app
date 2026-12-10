@@ -43,7 +43,7 @@ object Updater {
             try {
                 val c = open(BASE + "version.json")
                 val j = JSONObject(c.inputStream.bufferedReader().readText()); c.disconnect()
-                val v = j.getInt("version"); val date = j.optString("date")
+                val v = j.getInt("version"); val date = Ui.dateText(j.optString("date"))
                 main.post {
                     if (a.isFinishing) return@post
                     if (v > BuildConfig.VERSION_NO) {

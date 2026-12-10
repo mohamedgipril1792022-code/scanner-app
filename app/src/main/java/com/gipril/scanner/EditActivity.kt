@@ -31,18 +31,18 @@ class EditActivity : AppCompatActivity() {
         PageStore.init(this)
         pageId = intent.getLongExtra("id", 0L)
         val d = { v: Int -> Ui.dp(this, v) }
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF111827.toInt()); layoutDirection = View.LAYOUT_DIRECTION_RTL }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.BG); layoutDirection = View.LAYOUT_DIRECTION_RTL }
 
         // شريط الصفحات: تتنقل من جوه الصفحة نفسها من غير ما ترجع للشبكة
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(d(8), d(8), d(8), d(4)) }
-        top.addView(Ui.bigButton(this, "السابقة", 0xFF374151.toInt(), 14f).apply { setOnClickListener { step(-1) } }, Ui.lp(0, d(44), 1f, d(2)))
+        top.addView(Ui.pill(this, "السابقة", Ui.CARD2, Color.WHITE, 14f).apply { setOnClickListener { step(-1) } }, Ui.lp(0, d(44), 1f, d(2)))
         counter = TextView(this).apply { textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD }
         top.addView(counter, Ui.lp(0, -2, 1.4f, d(2)))
-        top.addView(Ui.bigButton(this, "التالية", 0xFF374151.toInt(), 14f).apply { setOnClickListener { step(1) } }, Ui.lp(0, d(44), 1f, d(2)))
+        top.addView(Ui.pill(this, "التالية", Ui.CARD2, Color.WHITE, 14f).apply { setOnClickListener { step(1) } }, Ui.lp(0, d(44), 1f, d(2)))
         root.addView(top, Ui.lp(-1, -2))
 
         val frame = FrameLayout(this)
-        result = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setBackgroundColor(0xFF111827.toInt()) }
+        result = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setBackgroundColor(Ui.BG) }
         frame.addView(result, FrameLayout.LayoutParams(-1, -1))
         corners = CornerView(this).apply { visibility = View.GONE }
         frame.addView(corners, FrameLayout.LayoutParams(-1, -1))
@@ -62,9 +62,9 @@ class EditActivity : AppCompatActivity() {
         root.addView(frame, Ui.lp(-1, 0, 1f))
 
         viewBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(6), d(6), d(6), d(10)) }
-        viewBar.addView(Ui.bigButton(this, "✂ تعديل الأركان", Ui.NAVY, 15f).apply { setOnClickListener { startEdit() } }, Ui.lp(0, d(56), 1.4f, d(4)))
-        viewBar.addView(Ui.bigButton(this, "⟳ تدوير", Ui.GRAY, 15f).apply { setOnClickListener { PageStore.rotate(pageId); showResult() } }, Ui.lp(0, d(56), 1f, d(4)))
-        viewBar.addView(Ui.bigButton(this, "حذف", Ui.RED, 15f).apply {
+        viewBar.addView(Ui.pill(this, "✂ تعديل الأركان", Ui.ACCENT_DARK, Color.WHITE, 15f).apply { setOnClickListener { startEdit() } }, Ui.lp(0, d(56), 1.4f, d(4)))
+        viewBar.addView(Ui.pill(this, "⟳ تدوير", Ui.CARD2, Color.WHITE, 15f).apply { setOnClickListener { PageStore.rotate(pageId); showResult() } }, Ui.lp(0, d(56), 1f, d(4)))
+        viewBar.addView(Ui.pill(this, "حذف", Ui.RED, Color.WHITE, 15f).apply {
             setOnClickListener {
                 AlertDialog.Builder(this@EditActivity).setMessage("تمسح الصفحة دي؟")
                     .setPositiveButton("امسح") { _, _ -> PageStore.delete(pageId); finish() }
@@ -74,16 +74,16 @@ class EditActivity : AppCompatActivity() {
         root.addView(viewBar, Ui.lp(-1, -2))
 
         editBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(6), d(6), d(6), d(10)); visibility = View.GONE }
-        editBar.addView(Ui.bigButton(this, "✔ تطبيق", Ui.GREEN, 16f).apply {
+        editBar.addView(Ui.pill(this, "✔ تطبيق", Ui.ACCENT, Color.WHITE, 16f).apply {
             setOnClickListener {
                 PageStore.enqueue(pageId, corners.quad.map { Point(it.x.toDouble(), it.y.toDouble()) }.toTypedArray())
                 endEdit()
             }
         }, Ui.lp(0, d(56), 1.3f, d(4)))
-        editBar.addView(Ui.bigButton(this, "تلقائي", Ui.NAVY, 15f).apply {
+        editBar.addView(Ui.pill(this, "تلقائي", Ui.ACCENT_DARK, Color.WHITE, 15f).apply {
             setOnClickListener { PageStore.enqueue(pageId, null); endEdit() }
         }, Ui.lp(0, d(56), 1f, d(4)))
-        editBar.addView(Ui.bigButton(this, "إلغاء", Ui.GRAY, 15f).apply { setOnClickListener { endEdit() } }, Ui.lp(0, d(56), 1f, d(4)))
+        editBar.addView(Ui.pill(this, "إلغاء", Ui.CARD2, Color.WHITE, 15f).apply { setOnClickListener { endEdit() } }, Ui.lp(0, d(56), 1f, d(4)))
         root.addView(editBar, Ui.lp(-1, -2))
 
         setContentView(root)

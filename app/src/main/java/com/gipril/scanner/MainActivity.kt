@@ -28,7 +28,9 @@ import java.util.Locale
 class MainActivity : AppCompatActivity() {
     private lateinit var grid: RecyclerView
     private lateinit var empty: TextView
-    private lateinit var status: TextView
+    private lateinit var docCard: LinearLayout
+    private lateinit var docName: TextView
+    private lateinit var docSub: TextView
     private val adapter = PagesAdapter()
     private val listener: () -> Unit = { refresh() }
 
@@ -40,59 +42,86 @@ class MainActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setBackgroundColor(0xFFF4F6F9.toInt())
+            setBackgroundColor(Ui.BG)
         }
 
-        // الشريط العلوي
+        // ===== الشريط العلوي =====
         val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Ui.NAVY); setPadding(d(16), d(14), d(16), d(14))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(d(20), d(18), d(20), d(8))
         }
-        top.addView(TextView(this).apply {
-            text = "My Scanner"; textSize = 22f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
-        }, Ui.lp(0, -2, 1f))
-        top.addView(TextView(this).apply {
-            text = Ui.versionLabel(); textSize = 13f; setTextColor(0xFFC9D6E8.toInt())
-            setPadding(d(8), d(6), d(8), d(6))
-            setOnClickListener {
-                AlertDialog.Builder(this@MainActivity)
-                    .setMessage(Ui.ar("النسخة ${BuildConfig.VERSION_NO} اتعملت يوم ${BuildConfig.BUILD_DATE}"))
-                    .setPositiveButton("فحص التحديث") { _, _ -> Updater.check(this@MainActivity, false) }
-                    .setNegativeButton("تمام", null).show()
-            }
-        })
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brand.addView(Ui.label(this, "My Scanner", 24f, Ui.TEXT, true))
+        brand.addView(Ui.label(this, "امسح، رتّب، وابعت في ثواني", 13f, Ui.TEXT2).apply { setPadding(0, d(3), 0, 0) })
+        top.addView(brand, Ui.lp(0, -2, 1f))
+        val ver = Ui.label(this, Ui.versionLabel(), 12f, Ui.TEXT2).apply {
+            background = Ui.round(this@MainActivity, Ui.CARD2, 20)
+            setPadding(d(12), d(9), d(12), d(9))
+            isClickable = true
+            isFocusable = true
+        }
+        ver.setOnClickListener {
+            AlertDialog.Builder(this@MainActivity)
+                .setMessage(Ui.ar("النسخة ${BuildConfig.VERSION_NO} اتعملت يوم ") + Ui.dateText(BuildConfig.BUILD_DATE))
+                .setPositiveButton("فحص التحديث") { _, _ -> Updater.check(this@MainActivity, false) }
+                .setNegativeButton("تمام", null).show()
+        }
+        top.addView(ver)
         root.addView(top, Ui.lp(-1, -2))
 
-        // زر التصوير
-        val cam = Ui.bigButton(this, "📷  تصوير ورقة أو أكتر", Ui.NAVY, 20f)
-        cam.setOnClickListener { openCamera() }
-        root.addView(cam, Ui.lp(-1, d(72), 0f, d(12)))
+        // ===== الزرار الكبير: المسح =====
+        val scan = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Ui.ACCENT_DARK, Ui.ACCENT)).apply { cornerRadius = d(26).toFloat() }
+            setPadding(d(20), d(16), d(20), d(16))
+            isClickable = true
+            isFocusable = true
+        }
+        scan.addView(Ui.label(this, "\uD83D\uDCF7", 30f, Color.WHITE).apply { gravity = Gravity.CENTER })
+        scan.addView(Ui.label(this, "امسح ورقة جديدة", 21f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER; setPadding(0, d(6), 0, 0)
+        })
+        scan.addView(Ui.label(this, "الكاميرا بتقص وبتظبط لوحدها", 13f, 0xFFDCFCE7.toInt()).apply {
+            gravity = Gravity.CENTER; setPadding(0, d(4), 0, 0)
+        })
+        scan.setOnClickListener { openCamera() }
+        root.addView(scan, Ui.lp(-1, d(128), 0f, d(14)))
 
-        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(8), 0, d(8), 0) }
-        row2.addView(Ui.bigButton(this, "🖼  صور من الموبايل", 0xFF4B5E7A.toInt(), 16f).apply {
-            setOnClickListener { pickImages.launch("image/*") }
-        }, Ui.lp(0, d(56), 1f, d(4)))
-        row2.addView(Ui.bigButton(this, "📁  الفهرس", 0xFF8D6E63.toInt(), 16f).apply {
-            setOnClickListener { startActivity(Intent(this@MainActivity, ArchiveActivity::class.java)) }
-        }, Ui.lp(0, d(56), 1f, d(4)))
+        // ===== صف صغير: من الموبايل + الفهرس =====
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val fromPhone = Ui.tile(this, "صور من الموبايل", "اختار صور جاهزة", "\uD83D\uDDBC", Ui.CARD, Ui.TEXT, 18, true)
+        fromPhone.setOnClickListener { pickImages.launch("image/*") }
+        row2.addView(fromPhone, Ui.lp(0, d(72), 1f, d(5)))
+        val toArchive = Ui.tile(this, "الفهرس", "كل الملفات المحفوظة", "\uD83D\uDCC1", Ui.CARD, Ui.TEXT, 18, true)
+        toArchive.setOnClickListener { startActivity(Intent(this@MainActivity, ArchiveActivity::class.java)) }
+        row2.addView(toArchive, Ui.lp(0, d(72), 1f, d(5)))
         root.addView(row2, Ui.lp(-1, -2))
 
-        nameBar = TextView(this).apply {
-            textSize = 16f; setTextColor(Ui.NAVY); typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
-            setPadding(d(12), d(10), d(12), d(4))
+        // ===== كارت المستند الحالي =====
+        docCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.round(this@MainActivity, Ui.CARD, 20, Ui.STROKE)
+            setPadding(d(16), d(14), d(16), d(14))
+            isClickable = true
+            isFocusable = true
             setOnClickListener { editName {} }
         }
-        root.addView(nameBar, Ui.lp(-1, -2))
+        docName = Ui.label(this, "", 17f, Ui.TEXT, true)
+        docSub = Ui.label(this, "", 13f, Ui.TEXT2).apply { setPadding(0, d(5), 0, 0) }
+        docCard.addView(docName)
+        docCard.addView(docSub)
+        root.addView(docCard, Ui.lp(-1, -2, 0f, d(6)))
 
-        status = TextView(this).apply { textSize = 14f; setTextColor(Ui.GRAY); gravity = Gravity.CENTER }
-        root.addView(status, Ui.lp(-1, -2))
-
-        // الصفحات
+        // ===== شبكة الصفحات =====
         val frame = FrameLayout(this)
         grid = RecyclerView(this).apply {
             layoutManager = GridLayoutManager(this@MainActivity, 3)
             adapter = this@MainActivity.adapter
-            setPadding(d(6), d(6), d(6), d(6)); clipToPadding = false
+            setPadding(d(10), d(6), d(10), d(6))
+            clipToPadding = false
         }
         frame.addView(grid, FrameLayout.LayoutParams(-1, -1))
         androidx.recyclerview.widget.ItemTouchHelper(object : androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(
@@ -111,42 +140,28 @@ class MainActivity : AppCompatActivity() {
                 if (state == androidx.recyclerview.widget.ItemTouchHelper.ACTION_STATE_DRAG) { vh?.itemView?.alpha = 0.7f; vh?.itemView?.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) }
             }
         }).attachToRecyclerView(grid)
-        empty = TextView(this).apply {
-            text = "لسه مفيش صفحات\nدوس «تصوير» وصوّر الورق\nالقص والتعديل بيحصلوا لوحدهم\nوكل مرة تفتح الكاميرا، الملف اللي قبله بيتحفظ في الفهرس لوحده"
-            textSize = 17f; setTextColor(Ui.GRAY); gravity = Gravity.CENTER
-        }
+        empty = Ui.label(this,
+            "لسه مفيش صفحات\nدوس «امسح ورقة جديدة» وصوّر الورق\nالقص والتعديل بيحصلوا لوحدهم\nوكل مرة تفتح الكاميرا، الملف اللي قبله بيتحفظ في الفهرس لوحده",
+            16f, Ui.TEXT2).apply { gravity = Gravity.CENTER }
         frame.addView(empty, FrameLayout.LayoutParams(-1, -1))
         root.addView(frame, Ui.lp(-1, 0, 1f))
 
-        // أزرار المشاركة
-        val share = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(8), d(4), d(8), 0) }
-        share.addView(Ui.bigButton(this, "واتساب", Ui.GREEN, 19f).apply {
-            setOnClickListener { share(Sharer.WHATSAPP, "واتساب") }
-        }, Ui.lp(0, d(64), 1f, d(4)))
-        share.addView(Ui.bigButton(this, "تليجرام", Ui.BLUE, 19f).apply {
-            setOnClickListener { share(Sharer.TELEGRAM, "تليجرام") }
-        }, Ui.lp(0, d(64), 1f, d(4)))
-        root.addView(share, Ui.lp(-1, -2))
-
-        val more = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(8), 0, d(8), d(8)) }
-        more.addView(Ui.bigButton(this, "مشاركة أخرى", Ui.GRAY, 15f).apply {
-            setOnClickListener { share(emptyList(), "") }
-        }, Ui.lp(0, d(50), 1f, d(4)))
-        more.addView(Ui.bigButton(this, "＋ مستند جديد", 0xFF8D6E63.toInt(), 15f).apply {
-            setOnClickListener {
-                if (PageStore.pages.isEmpty()) return@setOnClickListener
-                AlertDialog.Builder(this@MainActivity)
-                    .setMessage("تبدأ مستند جديد؟\nالصفحات الحالية هتتحفظ في الفهرس باسم «${currentName()}».")
-                    .setPositiveButton("احفظ وابدأ جديد") { _, _ -> waitReady { PageStore.newDocument(true); toast("اتحفظ في الفهرس") } }
-                    .setNeutralButton("امسح من غير حفظ") { _, _ ->
-                        AlertDialog.Builder(this@MainActivity).setMessage("متأكد؟ الصفحات هتتمسح ومش هتتحفظ.")
-                            .setPositiveButton("امسح") { _, _ -> PageStore.newDocument(false) }
-                            .setNegativeButton("لأ", null).show()
-                    }
-                    .setNegativeButton("إلغاء", null).show()
-            }
-        }, Ui.lp(0, d(50), 1f, d(4)))
-        root.addView(more, Ui.lp(-1, -2))
+        // ===== الشريط السفلي =====
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = Ui.round(this@MainActivity, Ui.CARD, 0)
+            setPadding(d(8), d(4), d(8), d(10))
+        }
+        val navArchive = Ui.navItem(this, "\uD83D\uDCC1", "الفهرس")
+        navArchive.setOnClickListener { startActivity(Intent(this@MainActivity, ArchiveActivity::class.java)) }
+        bottom.addView(navArchive, Ui.lp(0, -2, 1f))
+        val navShare = Ui.navItem(this, "\uD83D\uDD17", "مشاركة")
+        navShare.setOnClickListener { shareSheet() }
+        bottom.addView(navShare, Ui.lp(0, -2, 1f))
+        val navNew = Ui.navItem(this, "\uFF0B", "مستند جديد")
+        navNew.setOnClickListener { newDocument() }
+        bottom.addView(navNew, Ui.lp(0, -2, 1f))
+        root.addView(bottom, Ui.lp(-1, -2))
 
         setContentView(root)
         handleIncoming(intent)
@@ -154,7 +169,6 @@ class MainActivity : AppCompatActivity() {
         monthlyCheck()
     }
 
-    private lateinit var nameBar: TextView
     private val pickImages = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetMultipleContents()) { uris ->
         importImages(uris)
     }
@@ -198,7 +212,7 @@ class MainActivity : AppCompatActivity() {
         if (old.isEmpty()) return
         AlertDialog.Builder(this)
             .setTitle("تنبيه آخر الشهر")
-            .setMessage(Ui.ar("فيه ${old.size} ملف من شهر $pm لسه في الفهرس.\nمش بيتمسح أي حاجة غير لما توافق."))
+            .setMessage(Ui.ar("فيه ${old.size} ملف من شهر ") + Ui.ar(pm.substring(5) + "_" + pm.substring(0, 4)) + Ui.ar(" لسه في الفهرس.\nمش بيتمسح أي حاجة غير لما توافق."))
             .setPositiveButton("افتح الفهرس") { _, _ -> startActivity(Intent(this, ArchiveActivity::class.java)) }
             .setNeutralButton("امسحهم") { _, _ -> confirmDeleteOld(old) }
             .setNegativeButton("سيبهم", null)
@@ -244,16 +258,43 @@ class MainActivity : AppCompatActivity() {
 
     private fun refresh() {
         adapter.notifyDataSetChanged()
-        empty.visibility = if (PageStore.pages.isEmpty()) View.VISIBLE else View.GONE
-        val n = PageStore.pages.size; val b = PageStore.busyCount()
-        nameBar.visibility = if (n == 0) View.GONE else View.VISIBLE
-        nameBar.text = "📝 " + Ui.ar(currentName()) + "   (دوس لتغيير الاسم)"
-        status.text = when {
-            n == 0 -> ""
-            b > 0 -> Ui.ar("$n صفحة — جاري تحسين $b…")
-            n > 1 -> Ui.ar("$n صفحة جاهزة — اضغط مطوّل على صفحة واسحبها لتغيير الترتيب")
-            else -> Ui.ar("$n صفحة جاهزة")
+        val n = PageStore.pages.size
+        val b = PageStore.busyCount()
+        empty.visibility = if (n == 0) View.VISIBLE else View.GONE
+        docCard.visibility = if (n == 0) View.GONE else View.VISIBLE
+        docName.text = currentName()
+        docSub.text = when {
+            b > 0 -> Ui.ar("$n صفحة · جاري تحسين $b…")
+            n > 1 -> Ui.ar("$n صفحة جاهزة · دوس لتغيير الاسم، واضغط مطوّل واسحب لترتيب الصفحات")
+            else -> Ui.ar("$n صفحة جاهزة · دوس لتغيير الاسم")
         }
+    }
+
+    /** مشاركة من الشريط السفلي */
+    private fun shareSheet() {
+        if (PageStore.pages.isEmpty()) { toast("صوّر صفحة الأول"); return }
+        val items = arrayOf("واتساب", "تليجرام", "مشاركة أخرى")
+        AlertDialog.Builder(this).setTitle("ابعت المستند على").setItems(items) { _, w ->
+            when (w) {
+                0 -> share(Sharer.WHATSAPP, "واتساب")
+                1 -> share(Sharer.TELEGRAM, "تليجرام")
+                else -> share(emptyList(), "")
+            }
+        }.show()
+    }
+
+    /** مستند جديد من الشريط السفلي */
+    private fun newDocument() {
+        if (PageStore.pages.isEmpty()) { toast("صوّر صفحة الأول"); return }
+        AlertDialog.Builder(this)
+            .setMessage("تبدأ مستند جديد؟\nالصفحات الحالية هتتحفظ في الفهرس باسم «${currentName()}».")
+            .setPositiveButton("احفظ وابدأ جديد") { _, _ -> waitReady { PageStore.newDocument(true); toast("اتحفظ في الفهرس") } }
+            .setNeutralButton("امسح من غير حفظ") { _, _ ->
+                AlertDialog.Builder(this@MainActivity).setMessage("متأكد؟ الصفحات هتتمسح ومش هتتحفظ.")
+                    .setPositiveButton("امسح") { _, _ -> PageStore.newDocument(false) }
+                    .setNegativeButton("لأ", null).show()
+            }
+            .setNegativeButton("إلغاء", null).show()
     }
 
     /** فتح الكاميرا = مستند جديد: الحالي بيتحفظ في الفهرس لوحده */
@@ -303,7 +344,7 @@ class MainActivity : AppCompatActivity() {
         override fun onCreateViewHolder(parent: ViewGroup, vt: Int): VH {
             val c = this@MainActivity; val d = { v: Int -> Ui.dp(c, v) }
             val box = FrameLayout(c).apply {
-                background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = d(8).toFloat(); setStroke(d(1), 0xFFD5DBE3.toInt()) }
+                background = GradientDrawable().apply { setColor(Ui.CARD); cornerRadius = d(16).toFloat(); setStroke(d(1), Ui.STROKE) }
                 setPadding(d(4), d(4), d(4), d(4))
             }
             box.layoutParams = RecyclerView.LayoutParams(-1, d(170)).apply { setMargins(d(5), d(5), d(5), d(5)) }
@@ -313,7 +354,7 @@ class MainActivity : AppCompatActivity() {
             box.addView(busy, FrameLayout.LayoutParams(d(40), d(40), Gravity.CENTER))
             val label = TextView(c).apply {
                 setTextColor(Color.WHITE); textSize = 13f; typeface = Typeface.DEFAULT_BOLD
-                background = GradientDrawable().apply { setColor(0xCC1F3A5F.toInt()); cornerRadius = d(10).toFloat() }
+                background = GradientDrawable().apply { setColor(0xE6222936.toInt()); cornerRadius = d(10).toFloat() }
                 setPadding(d(8), d(2), d(8), d(2))
             }
             box.addView(label, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))

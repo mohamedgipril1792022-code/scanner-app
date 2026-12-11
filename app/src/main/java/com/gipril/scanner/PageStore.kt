@@ -5,7 +5,11 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import org.opencv.android.OpenCVLoader
+import org.opencv.core.Core
+import org.opencv.core.Mat
+import org.opencv.core.MatOfInt
 import org.opencv.core.Point
+import org.opencv.imgcodecs.Imgcodecs
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -157,15 +161,38 @@ object PageStore {
         }
     }
 
+    /** خيط لوحده للتدوير اليدوي عشان مايستناش ورا الصفحات اللي لسه بتتعالج */
+    private val rotator = Executors.newSingleThreadExecutor()
+
     /**
-     * تدوير يدوي 90° مع عقارب الساعة. اللفة بتتحفظ وبتتقفل، فالتدوير التلقائي
-     * مش بيرجّع الصفحة زي ما كانت. الصورة الأصلية مش بتتلمس (مفيش ضغط تاني يقلل الجودة)
-     * والأركان المحفوظة بتتستخدم زي ما هي.
+     * تدوير يدوي 90° مع عقارب الساعة (نسخة 18: فوري).
+     * بنلف الصفحة الجاهزة نفسها من غير ما نعيد المعالجة كلها، ونحفظ اللفة ونقفلها
+     * عشان التدوير التلقائي مايرجّعهاش لو الصفحة اتعالجت تاني (مثلاً بعد تعديل الأركان).
      */
     fun rotate(id: Long) {
         val cur = readRot(id)?.first ?: 0
-        writeRot(id, (cur + 90) % 360, true)
-        enqueue(id, quad(id))
+        val next = (cur + 90) % 360
+        if (state(id) != DONE || !scan(id).exists()) {
+            writeRot(id, next, true); enqueue(id, quad(id)); return
+        }
+        writeRot(id, next, true)
+        rotator.execute {
+            try {
+                val f = scan(id)
+                val g = Imgcodecs.imread(f.path, Imgcodecs.IMREAD_GRAYSCALE)
+                if (g.empty()) throw IllegalStateException("cannot read scan")
+                val r = Mat(); Core.rotate(g, r, Core.ROTATE_90_CLOCKWISE); g.release()
+                val tmp = File(f.path + ".rot.jpg")
+                Imgcodecs.imwrite(tmp.path, r, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 88, Imgcodecs.IMWRITE_JPEG_OPTIMIZE, 1))
+                r.release()
+                if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+                version[id] = (version[id] ?: 0) + 1
+                notifyChange()
+            } catch (e: Throwable) {
+                Log.e("scanner", "fast rotate", e)
+                main.post { enqueue(id, quad(id)) }
+            }
+        }
     }
 
     fun delete(id: Long) {

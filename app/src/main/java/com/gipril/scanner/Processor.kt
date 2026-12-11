@@ -50,56 +50,90 @@ object Processor {
     }
 
     // ---------- اكتشاف الأركان (نِسَب 0..1) ----------
+    private fun normArea(q: Array<Point>) = Imgproc.contourArea(MatOfPoint2f(*q))
+
+    /** شكل ينفع يبقى ورقة: مش شريط رفيع (زي سطرين كلام لوحدهم) ومش صغير أوي */
+    private fun plausible(q: Array<Point>, w: Int, h: Int, minArea: Double): Boolean {
+        if (normArea(q) < minArea) return false
+        if (!Imgproc.isContourConvex(MatOfPoint(*q.map { Point(Math.round(it.x * 1000).toDouble(), Math.round(it.y * 1000).toDouble()) }.toTypedArray()))) return false
+        val p = q.map { Point(it.x * w, it.y * h) }
+        val pw = max(dist(p[0], p[1]), dist(p[3], p[2])); val ph = max(dist(p[0], p[3]), dist(p[1], p[2]))
+        if (pw < 1 || ph < 1) return false
+        val r = pw / ph
+        return r > 1 / 3.0 && r < 3.0
+    }
+
+    /** كل أركان b جوه a (بسماحية صغيرة) */
+    private fun contains(a: Array<Point>, b: Array<Point>): Boolean {
+        val poly = MatOfPoint2f(*a.map { Point(it.x * 1000, it.y * 1000) }.toTypedArray())
+        return b.all { Imgproc.pointPolygonTest(poly, Point(it.x * 1000, it.y * 1000), true) > -20.0 }
+    }
+
+    /**
+     * نسخة 18: نموذج الأركان (CornerNet) هو الأساس.
+     * نموذج الشكل (U2Net) ساعات بيعلّم الكلام بس مش الورقة (لو الورقة مالية الكادر وفيها سطرين)،
+     * فمبقاش يلغي رأي نموذج الأركان إلا لو لقى ورقة أكبر منه وشايلاه جواها.
+     * وأي شكل عبارة عن شريط رفيع أو صغير أوي بيترفض بدل ما يتقص عليه.
+     */
     fun detect(bmp: Bitmap): Array<Point> {
         val full = arrayOf(Point(0.0, 0.0), Point(1.0, 0.0), Point(1.0, 1.0), Point(0.0, 1.0))
         return try {
-            val sc = 900.0 / max(bmp.width, bmp.height)
-            val ww = (bmp.width * sc).toInt(); val wh = (bmp.height * sc).toInt()
-            var q: Array<Point>? = null
-            // النموذج الأول: أركان الورقة اللي فوق مباشرة
+            val bw = bmp.width; val bh = bmp.height
+            val sc = 900.0 / max(bw, bh)
+            val ww = (bw * sc).toInt(); val wh = (bh * sc).toInt()
+            // 1) نموذج الأركان
             var cn: Array<Point>? = null
             try {
                 val (pts, score) = net.detect(bmp)
                 if (score > 0.5f && pts.size == 4) {
                     val o = order(pts.toList())
-                    if (Imgproc.contourArea(MatOfPoint2f(*o)) > 0.08 &&
-                        Imgproc.isContourConvex(MatOfPoint(*o.map { Point(it.x * 1000, it.y * 1000) }.toTypedArray()))) cn = o
+                    if (plausible(o, bw, bh, 0.08)) cn = o
                 }
             } catch (e: Throwable) { }
-            // النموذج التاني: شكل الورق كله، بيراجع على الأول
-            var m: Mat? = null; var unsure = 1.0
+            // 2) نموذج شكل الورقة
+            var mq: Array<Point>? = null
             try {
                 val m320 = seg.mask(bmp)
-                m = Mat(); Imgproc.resize(m320, m, Size(ww.toDouble(), wh.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
+                val m = Mat(); Imgproc.resize(m320, m, Size(ww.toDouble(), wh.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
+                m320.release()
                 val u = Mat(); Core.inRange(m, Scalar(31.0), Scalar(219.0), u)
-                unsure = Core.countNonZero(u).toDouble() / (ww * wh)
+                val unsure = Core.countNonZero(u).toDouble() / (ww * wh)
+                u.release()
+                if (unsure < 0.1) {
+                    val b = Mat(); Imgproc.threshold(m, b, 127.0, 255.0, Imgproc.THRESH_BINARY)
+                    fitQuad(b)?.let { q -> Array(4) { Point(q[it].x / ww, q[it].y / wh) } }
+                        ?.takeIf { plausible(it, bw, bh, 0.15) }?.let { mq = it }
+                    b.release()
+                }
+                m.release()
             } catch (e: Throwable) { }
-            if (cn != null) {
-                if (m == null || unsure > 0.1) return cn          // التاني مش متأكد: نصدّق الأول
-                val qm = Mat.zeros(wh, ww, CvType.CV_8U)
-                Imgproc.fillPoly(qm, listOf(MatOfPoint(*cn.map { Point(it.x * ww, it.y * wh) }.toTypedArray())), Scalar(255.0))
-                val both = Mat(); val mb = Mat(); Imgproc.threshold(m, mb, 127.0, 255.0, Imgproc.THRESH_BINARY)
-                Core.bitwise_and(mb, qm, both)
-                val inside = Core.countNonZero(both).toDouble() / max(1, Core.countNonZero(qm))
-                if (inside > 0.85) return cn                         // الاتنين متفقين
+            val c = cn
+            if (c != null) {
+                val mm = mq
+                return if (mm != null && normArea(mm) > 1.3 * normArea(c) && contains(mm, c)) mm else c
             }
-            if (m != null && unsure < 0.1) {
-                val b = Mat(); Imgproc.threshold(m, b, 127.0, 255.0, Imgproc.THRESH_BINARY)
-                q = fitQuad(b)
-            }
-            if (q == null) {
-                // الورقة مالية الكادر: نفصل الورق الأبيض عن الخلفية الأغمق
+            // 3) الورقة الفاتحة عن الخلفية الأغمق
+            var oq: Array<Point>? = null
+            try {
                 val small = Bitmap.createScaledBitmap(bmp, ww, wh, true)
-                val rgba = Mat(); Utils.bitmapToMat(small, rgba); small.recycle()
+                val rgba = Mat(); Utils.bitmapToMat(small, rgba); if (small !== bmp) small.recycle()
                 val g = Mat(); Imgproc.cvtColor(rgba, g, Imgproc.COLOR_RGBA2GRAY)
                 rgba.release()
                 Imgproc.morphologyEx(g, g, Imgproc.MORPH_CLOSE, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(15.0, 15.0)))
                 Imgproc.GaussianBlur(g, g, Size(5.0, 5.0), 0.0)
                 val b = Mat(); Imgproc.threshold(g, b, 0.0, 255.0, Imgproc.THRESH_BINARY + Imgproc.THRESH_OTSU)
                 Imgproc.morphologyEx(b, b, Imgproc.MORPH_OPEN, Mat.ones(9, 9, CvType.CV_8U))
-                q = fitQuad(b)
+                fitQuad(b)?.let { q -> Array(4) { Point(q[it].x / ww, q[it].y / wh) } }
+                    ?.takeIf { plausible(it, bw, bh, 0.15) }?.let { oq = it }
+                g.release(); b.release()
+            } catch (e: Throwable) { }
+            val mm = mq; val oo = oq
+            when {
+                mm != null && oo != null -> if (normArea(oo) > normArea(mm) && contains(oo, mm)) oo else mm
+                mm != null -> mm
+                oo != null -> oo
+                else -> full
             }
-            if (q == null) full else Array(4) { Point(q[it].x / ww, q[it].y / wh) }
         } catch (e: Throwable) { full }
     }
 
@@ -242,7 +276,27 @@ object Processor {
         return votes / w
     }
 
-    /** يحدد اللفة المطلوبة (0 أو 90 أو 180 أو 270 مع عقارب الساعة) لو الصفحة متصورة بالعرض أو مقلوبة */
+    /** عدد سطور الكلام الأفقية الواضحة */
+    private fun countLines(ink: Mat): Int {
+        val h = ink.rows(); val w = ink.cols()
+        val blob = Mat()
+        Imgproc.morphologyEx(ink, blob, Imgproc.MORPH_CLOSE, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(25.0, 1.0)))
+        val labels = Mat(); val stats = Mat(); val cent = Mat()
+        val n = Imgproc.connectedComponentsWithStats(blob, labels, stats, cent, 8, CvType.CV_32S)
+        var k = 0
+        for (i in 1 until n) {
+            val cw = stats.get(i, Imgproc.CC_STAT_WIDTH)[0]; val ch = stats.get(i, Imgproc.CC_STAT_HEIGHT)[0]
+            if (cw >= 0.15 * w && ch >= 8 && ch <= 0.06 * h && cw > 3 * ch) k++
+        }
+        blob.release(); labels.release(); stats.release(); cent.release()
+        return k
+    }
+
+    /**
+     * نسخة 18: التدوير التلقائي بقى حذر.
+     * مبيقلبش الصفحة 180 أبداً (الصور من الكاميرا بتبقى معدولة، والتخمين كان بيغلط في الكلام العربي).
+     * وبيلف 90 بس لو الكلام كله واضح إنه رأسي (أربع سطور على الأقل)، مش صفحة فيها سطر أو اتنين.
+     */
     fun autoRotateDeg(g: Mat): Int {
         val s = 1000.0 / g.cols()
         val sm = Mat(); Imgproc.resize(g, sm, Size(), s, s, Imgproc.INTER_AREA)
@@ -250,14 +304,14 @@ object Processor {
         Imgproc.adaptiveThreshold(sm, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
         sm.release()
         val ink90 = Mat(); Core.rotate(ink, ink90, Core.ROTATE_90_CLOCKWISE)
-        val rot90 = linesScore(ink90) > linesScore(ink) * 1.15
-        val up = upDownScore(if (rot90) ink90 else ink)
+        val l0 = countLines(ink); val l90 = countLines(ink90)
+        val rot90 = l90 >= 4 && l90 > 1.5 * l0 && linesScore(ink90) > linesScore(ink) * 1.15
+        val up = if (rot90) upDownScore(ink90) else 0.0
         ink.release(); ink90.release()
         return when {
-            rot90 && up > 0 -> 90
-            rot90 -> 270
-            up < 0 -> 180
-            else -> 0
+            !rot90 -> 0
+            up < 0 -> 270
+            else -> 90
         }
     }
 

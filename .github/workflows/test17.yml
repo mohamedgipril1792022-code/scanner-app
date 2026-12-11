@@ -1,0 +1,44 @@
+name: Build test 17 APK
+
+# نسخة 17 التجريبية: بتتبني من الفرع ده بس وبتنزل في إصدار تجريبي لوحده
+# (الإصدار «latest» اللي البرنامج بيحدّث منه مش بيتلمس)
+on:
+  push:
+    branches: [claude/project-thread-1sxt3b]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.7"
+      - name: Download AI model (U2Net-p, 4.5 MB)
+        run: |
+          mkdir -p app/src/main/assets
+          curl -L --fail -o app/src/main/assets/u2netp.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+          echo "8e83ca70e441ab06c318d82300c84806  app/src/main/assets/u2netp.onnx" | md5sum -c
+      # رقم البناء 22: أعلى من النسخة 16 الرسمية (21) عشان تتركب فوقها من غير ما تمسح البرنامج
+      - name: Build
+        run: gradle assembleRelease -Pvc=22 --stacktrace
+      - name: Rename APK
+        run: cp app/build/outputs/apk/release/app-release.apk Scanner-test17.apk
+      - name: Publish test release (not latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: test17
+          target_commitish: ${{ github.sha }}
+          name: "My Scanner 17 - نسخة تجريبية"
+          body: "نسخة 17 التجريبية: الصفحة بتفضل مستطيل زي ما اتمطت من غير قص لحوافها، وزرار التدوير بيفضل زي ما لفيته. الإصدار الرسمي latest لسه على نسخة 16."
+          prerelease: true
+          make_latest: false
+          files: Scanner-test17.apk

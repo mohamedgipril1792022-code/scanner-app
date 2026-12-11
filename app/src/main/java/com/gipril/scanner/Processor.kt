@@ -17,7 +17,7 @@ import kotlin.math.sqrt
 /**
  * خطوات المعالجة (نفس اللي اتجربت على صورك):
  * 1) نموذج ذكاء اصطناعي يحدد الورقة  2) تحديد الأربع أركان بخطوط مستقيمة
- * 3) مطّ الورقة لمستطيل  4) تبييض الخلفية وتسويد الكلام  5) تعديل الميل المتبقي من السطور
+ * 3) مطّ الورقة لمستطيل  4) تبييض الخلفية وتسويد الكلام  5) لف الصفحة لو مقلوبة أو بالعرض
  */
 object Processor {
     lateinit var net: CornerNet
@@ -242,19 +242,31 @@ object Processor {
         return votes / w
     }
 
-    /** يلف الصفحة لوحدها لو متصورة بالعرض أو مقلوبة */
-    fun autoRotate(g: Mat): Mat {
+    /** يحدد اللفة المطلوبة (0 أو 90 أو 180 أو 270 مع عقارب الساعة) لو الصفحة متصورة بالعرض أو مقلوبة */
+    fun autoRotateDeg(g: Mat): Int {
         val s = 1000.0 / g.cols()
         val sm = Mat(); Imgproc.resize(g, sm, Size(), s, s, Imgproc.INTER_AREA)
         val ink = Mat()
         Imgproc.adaptiveThreshold(sm, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
+        sm.release()
         val ink90 = Mat(); Core.rotate(ink, ink90, Core.ROTATE_90_CLOCKWISE)
         val rot90 = linesScore(ink90) > linesScore(ink) * 1.15
         val up = upDownScore(if (rot90) ink90 else ink)
-        val code = when {
-            rot90 && up > 0 -> Core.ROTATE_90_CLOCKWISE
-            rot90 -> Core.ROTATE_90_COUNTERCLOCKWISE
-            up < 0 -> Core.ROTATE_180
+        ink.release(); ink90.release()
+        return when {
+            rot90 && up > 0 -> 90
+            rot90 -> 270
+            up < 0 -> 180
+            else -> 0
+        }
+    }
+
+    /** يلف الصفحة بالدرجات (مع عقارب الساعة) */
+    fun rotateBy(g: Mat, deg: Int): Mat {
+        val code = when ((deg % 360 + 360) % 360) {
+            90 -> Core.ROTATE_90_CLOCKWISE
+            180 -> Core.ROTATE_180
+            270 -> Core.ROTATE_90_COUNTERCLOCKWISE
             else -> return g
         }
         val out = Mat(); Core.rotate(g, out, code)
@@ -624,18 +636,32 @@ object Processor {
         }
     }
 
-    /** يرجّع الأركان المستخدمة (نِسَب). manual != null يعني المستخدم عدّل الأركان بنفسه */
-    fun process(orig: File, outFile: File, manual: Array<Point>?): Array<Point> {
+    /** نتيجة المعالجة: الأركان المستخدمة (نِسَب) + اللفة اللي اتعملت */
+    class Result(val quad: Array<Point>, val rotation: Int)
+
+    /**
+     * manual != null يعني المستخدم عدّل الأركان بنفسه.
+     * rotation != null يعني المستخدم لف الصفحة بنفسه: نستخدم لفته ومنشغّلش التدوير التلقائي.
+     */
+    fun process(orig: File, outFile: File, manual: Array<Point>?, rotation: Int? = null): Result {
         return try {
-            processAt(orig, outFile, manual, maxSide())
+            processAt(orig, outFile, manual, rotation, maxSide())
         } catch (e: OutOfMemoryError) {
             // ذاكرة قليلة: نجرب تاني بدقة أقل بدل ما الصفحة تفضل فاشلة
             System.gc()
-            processAt(orig, outFile, manual, maxSide() / 2)
+            processAt(orig, outFile, manual, rotation, maxSide() / 2)
         }
     }
 
-    private fun processAt(orig: File, outFile: File, manual: Array<Point>?, side: Int): Array<Point> {
+    private fun isFullFrame(q: Array<Point>) =
+        q.all { (it.x < 0.01 || it.x > 0.99) && (it.y < 0.01 || it.y > 0.99) }
+
+    /**
+     * نسخة 17: الورقة بتتمط لمستطيل وبتفضل كده بالظبط.
+     * مفيش تعديل ميل تاني على السطور ولا قص على حدود الكلام، فحواف الورقة بتفضل موجودة.
+     * تعديل الميل بالسطور بيحصل بس لو مالقيناش حدود الورقة خالص.
+     */
+    private fun processAt(orig: File, outFile: File, manual: Array<Point>?, rotation: Int?, side: Int): Result {
         val bmp = loadOriented(orig, side)
         val q = manual?.let { order(it.toList()) } ?: detect(bmp)
         val rgba = Mat(); Utils.bitmapToMat(bmp, rgba)
@@ -643,19 +669,17 @@ object Processor {
         bmp.recycle()
         val warped = warp(rgba, qa); rgba.release()
         val enh = enhance(warped); warped.release()
-        val tr = trim(enh, 0.006); enh.release()
-        val rot = autoRotate(tr); if (rot !== tr) tr.release()
-        val cl = edgeClean(rot, 0.08); if (cl !== rot) rot.release()
-        val p = (0.08 * cl.cols()).toInt()
-        val padded = Mat(); Core.copyMakeBorder(cl, padded, p, p, p, p, Core.BORDER_CONSTANT, Scalar(255.0))
-        cl.release()
-        var g = fullStraighten(padded)      // تعديل الميل والإطار من غير ما يتقص حاجة من الأركان
-        padded.release()
-        val cs = cropContent(g); if (cs !== g) g.release(); g = cs
+        var g = trim(enh, 0.006); enh.release()
+        val deg = rotation ?: autoRotateDeg(g)
+        val rot = rotateBy(g, deg); if (rot !== g) g.release(); g = rot
+        if (isFullFrame(q)) {
+            val ds = deskew(g); if (ds !== g) g.release(); g = ds
+        }
+        val cl = edgeClean(g, 0.08); if (cl !== g) g.release(); g = cl
         val tmp = File(outFile.path + ".tmp.jpg")
         Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 78, Imgcodecs.IMWRITE_JPEG_OPTIMIZE, 1))
         g.release()
-        tmp.renameTo(outFile)
-        return q
+        if (!tmp.renameTo(outFile)) { outFile.delete(); tmp.renameTo(outFile) }
+        return Result(q, deg)
     }
 }

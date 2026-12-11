@@ -63,7 +63,11 @@ class EditActivity : AppCompatActivity() {
 
         viewBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(6), d(6), d(6), d(10)) }
         viewBar.addView(Ui.pill(this, "✂ تعديل الأركان", Ui.ACCENT_DARK, Color.WHITE, 15f).apply { setOnClickListener { startEdit() } }, Ui.lp(0, d(56), 1.4f, d(4)))
-        viewBar.addView(Ui.pill(this, "⟳ تدوير", Ui.CARD2, Ui.TEXT, 15f).apply { setOnClickListener { PageStore.rotate(pageId); showResult() } }, Ui.lp(0, d(56), 1f, d(4)))
+        viewBar.addView(Ui.pill(this, "⟳ تدوير", Ui.CARD2, Ui.TEXT, 15f).apply { setOnClickListener {
+            if (PageStore.state(pageId) == PageStore.PROCESSING) {
+                Toast.makeText(this@EditActivity, "استنى ثانية لحد ما يخلّص", Toast.LENGTH_SHORT).show()
+            } else { PageStore.rotate(pageId); showResult() }
+        } }, Ui.lp(0, d(56), 1f, d(4)))
         viewBar.addView(Ui.pill(this, "حذف", Ui.RED, Color.WHITE, 15f).apply {
             setOnClickListener {
                 AlertDialog.Builder(this@EditActivity).setMessage("تمسح الصفحة دي؟")

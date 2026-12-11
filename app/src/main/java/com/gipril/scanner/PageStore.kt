@@ -102,6 +102,17 @@ object PageStore {
     fun orig(id: Long) = File(dir, "${id}_orig.jpg")
     fun scan(id: Long) = File(dir, "${id}_scan.jpg")
     private fun quadFile(id: Long) = File(dir, "${id}.quad")
+    /** لفة الصفحة: «درجات,1» يعني المستخدم لفها بنفسه (التدوير التلقائي مايشتغلش عليها) */
+    private fun rotFile(id: Long) = File(dir, "${id}.rot")
+
+    private fun readRot(id: Long): Pair<Int, Boolean>? = try {
+        val v = rotFile(id).readText().trim().split(",")
+        Pair(v[0].toInt(), v.getOrNull(1) == "1")
+    } catch (e: Exception) { null }
+
+    private fun writeRot(id: Long, deg: Int, locked: Boolean) {
+        try { rotFile(id).writeText("$deg," + if (locked) "1" else "0") } catch (_: Exception) {}
+    }
 
     fun state(id: Long) = state[id] ?: PROCESSING
     fun version(id: Long) = version[id] ?: 0
@@ -132,8 +143,10 @@ object PageStore {
         worker.execute {
             try {
                 if (!orig(id).exists()) return@execute
-                val q = Processor.process(orig(id), scan(id), manual)
-                quadFile(id).writeText(q.joinToString(",") { "${it.x},${it.y}" })
+                val lock = readRot(id)?.takeIf { it.second }?.first
+                val r = Processor.process(orig(id), scan(id), manual, lock)
+                quadFile(id).writeText(r.quad.joinToString(",") { "${it.x},${it.y}" })
+                writeRot(id, r.rotation, lock != null)
                 state[id] = DONE
             } catch (e: Throwable) {
                 Log.e("scanner", "process failed", e)
@@ -144,23 +157,20 @@ object PageStore {
         }
     }
 
+    /**
+     * تدوير يدوي 90° مع عقارب الساعة. اللفة بتتحفظ وبتتقفل، فالتدوير التلقائي
+     * مش بيرجّع الصفحة زي ما كانت. الصورة الأصلية مش بتتلمس (مفيش ضغط تاني يقلل الجودة)
+     * والأركان المحفوظة بتتستخدم زي ما هي.
+     */
     fun rotate(id: Long) {
-        state[id] = PROCESSING; notifyChange()
-        worker.execute {
-            try {
-                val bmp = Processor.loadOriented(orig(id), 3000)
-                val m = android.graphics.Matrix().apply { postRotate(90f) }
-                val r = android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
-                orig(id).outputStream().use { r.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
-                bmp.recycle(); r.recycle()
-            } catch (e: Throwable) { Log.e("scanner", "rotate", e) }
-        }
-        enqueue(id, null)
+        val cur = readRot(id)?.first ?: 0
+        writeRot(id, (cur + 90) % 360, true)
+        enqueue(id, quad(id))
     }
 
     fun delete(id: Long) {
         pages.remove(id); state.remove(id); saveOrder()
-        orig(id).delete(); scan(id).delete(); quadFile(id).delete()
+        orig(id).delete(); scan(id).delete(); quadFile(id).delete(); rotFile(id).delete()
         notifyChange()
     }
 

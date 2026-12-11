@@ -27,9 +27,9 @@ jobs:
           mkdir -p app/src/main/assets
           curl -L --fail -o app/src/main/assets/u2netp.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
           echo "8e83ca70e441ab06c318d82300c84806  app/src/main/assets/u2netp.onnx" | md5sum -c
-      # رقم البناء 24: أعلى من التجريبيات اللي فاتت (22، 23)، والرسمية رقمها ما ينزلش تحت 30 فبتتركب فوقها
+      # رقم البناء 31: أعلى من النسخة الرسمية 18 (30) عشان تتركب فوقها من غير ما تمسح البرنامج
       - name: Build
-        run: gradle assembleRelease -Pvc=24 --stacktrace
+        run: gradle assembleRelease -Pvc=31 --stacktrace
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk Scanner-test19.apk
       - name: Publish test release (not latest)

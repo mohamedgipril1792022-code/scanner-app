@@ -8,7 +8,7 @@ plugins {
 }
 
 // رقم النسخة: يتغير مع كل تحديث
-val versionNo = 18
+val versionNo = 19
 // فلاج البناء: abi32 = نسخة 32-بت (الأصل 64-بت)
 val abi32 = (project.findProperty("abi32") as String?) == "true"
 val buildDate: String = ZonedDateTime.now(ZoneId.of("Africa/Cairo"))
@@ -22,7 +22,7 @@ android {
         applicationId = "com.gipril.scanner"
         minSdk = 24
         targetSdk = 34
-        // رقم البناء ما ينزلش أبداً تحت 30 عشان النسخة الرسمية تتركب فوق أي نسخة تجريبية (آخر تجريبية 23)
+        // رقم البناء ما ينزلش أبداً تحت 30 عشان النسخة الرسمية تتركب فوق أي نسخة تجريبية (آخر تجريبية 24)
         versionCode = (project.findProperty("vc") as String?)?.toInt()
             ?: maxOf(30, (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt())
         versionName = "$versionNo"

@@ -710,26 +710,38 @@ object Processor {
     private fun isFullFrame(q: Array<Point>) =
         q.all { (it.x < 0.01 || it.x > 0.99) && (it.y < 0.01 || it.y > 0.99) }
 
+    /** يوسّع الأركان شوية لبره (حوالي 1% من كل ناحية) عشان لو الأركان جت جوه الورقة بسنة مايتقصش كلام الحواف */
+    private fun expand(q: Array<Point>, f: Double = 1.025): Array<Point> {
+        val cx = q.sumOf { it.x } / 4; val cy = q.sumOf { it.y } / 4
+        return Array(4) { Point((cx + (q[it].x - cx) * f).coerceIn(0.0, 1.0), (cy + (q[it].y - cy) * f).coerceIn(0.0, 1.0)) }
+    }
+
     /**
-     * نسخة 17: الورقة بتتمط لمستطيل وبتفضل كده بالظبط.
-     * مفيش تعديل ميل تاني على السطور ولا قص على حدود الكلام، فحواف الورقة بتفضل موجودة.
-     * تعديل الميل بالسطور بيحصل بس لو مالقيناش حدود الورقة خالص.
+     * نسخة 19:
+     * 1) الورقة بتتمط لمستطيل (والأركان التلقائية بتتوسع شوية عشان مايتقصش كلام الحواف)
+     * 2) تبييض + لف لو بالعرض (من غير قلب تلقائي)
+     * 3) لو الكلام المطبوع نفسه مايل جوه الورقة (زي صورة ضوئية متصورة مايلة):
+     *    بيتعدل لمستطيل بالسطور وبالإطار المطبوع — رجعت الخطوة دي بعد ما شلناها في 17
+     * 4) القص على الكلام بهامش واسع، ومبيقصش لو الكلام قليل
      */
     private fun processAt(orig: File, outFile: File, manual: Array<Point>?, rotation: Int?, side: Int): Result {
         val bmp = loadOriented(orig, side)
         val q = manual?.let { order(it.toList()) } ?: detect(bmp)
+        val qUse = if (manual == null && !isFullFrame(q)) expand(q) else q
         val rgba = Mat(); Utils.bitmapToMat(bmp, rgba)
-        val qa = Array(4) { Point(q[it].x * bmp.width, q[it].y * bmp.height) }
+        val qa = Array(4) { Point(qUse[it].x * bmp.width, qUse[it].y * bmp.height) }
         bmp.recycle()
         val warped = warp(rgba, qa); rgba.release()
         val enh = enhance(warped); warped.release()
         var g = trim(enh, 0.006); enh.release()
         val deg = rotation ?: autoRotateDeg(g)
         val rot = rotateBy(g, deg); if (rot !== g) g.release(); g = rot
-        if (isFullFrame(q)) {
-            val ds = deskew(g); if (ds !== g) g.release(); g = ds
-        }
         val cl = edgeClean(g, 0.08); if (cl !== g) g.release(); g = cl
+        val p = (0.08 * g.cols()).toInt()
+        val padded = Mat(); Core.copyMakeBorder(g, padded, p, p, p, p, Core.BORDER_CONSTANT, Scalar(255.0))
+        g.release()
+        g = fullStraighten(padded)          // تعديل ميل الكلام والإطار من غير ما يتقص حاجة من الأركان
+        val cs = cropContent(g, 0.04); if (cs !== g) g.release(); g = cs
         val tmp = File(outFile.path + ".tmp.jpg")
         Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 78, Imgcodecs.IMWRITE_JPEG_OPTIMIZE, 1))
         g.release()

@@ -1,6 +1,6 @@
-name: Build test 18 APK
+name: Build test 19 APK
 
-# النسخة التجريبية (18): بتتبني من الفرع ده بس وبتنزل في إصدار تجريبي لوحده
+# النسخة التجريبية (19): بتتبني من الفرع ده بس وبتنزل في إصدار تجريبي لوحده
 # (الإصدار «latest» اللي البرنامج بيحدّث منه مش بيتلمس)
 on:
   push:
@@ -27,18 +27,18 @@ jobs:
           mkdir -p app/src/main/assets
           curl -L --fail -o app/src/main/assets/u2netp.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
           echo "8e83ca70e441ab06c318d82300c84806  app/src/main/assets/u2netp.onnx" | md5sum -c
-      # رقم البناء 23: أعلى من النسخة 16 الرسمية (21) ومن التجريبية 17 (22) عشان تتركب فوقهم من غير ما تمسح البرنامج
+      # رقم البناء 24: أعلى من التجريبيات اللي فاتت (22، 23)، والرسمية رقمها ما ينزلش تحت 30 فبتتركب فوقها
       - name: Build
-        run: gradle assembleRelease -Pvc=23 --stacktrace
+        run: gradle assembleRelease -Pvc=24 --stacktrace
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk Scanner-test18.apk
+        run: cp app/build/outputs/apk/release/app-release.apk Scanner-test19.apk
       - name: Publish test release (not latest)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: test18
+          tag_name: test19
           target_commitish: ${{ github.sha }}
-          name: "My Scanner 18 - نسخة تجريبية"
-          body: "نسخة 18 التجريبية: التدوير اليدوي فوري، الصفحة مبتتقلبش لوحدها، والصفحة اللي فيها سطرين بتطلع كاملة وبالطول. الإصدار الرسمي latest لسه على نسخة 16."
+          name: "My Scanner 19 - نسخة تجريبية"
+          body: "نسخة 19 التجريبية: الكلام المايل جوه الورقة بيتعدل لمستطيل تاني، والأركان بتتوسع شوية عشان كلام الحواف مايتقصش. الإصدار الرسمي latest لسه على نسخة 18."
           prerelease: true
           make_latest: false
-          files: Scanner-test18.apk
+          files: Scanner-test19.apk

@@ -70,6 +70,23 @@ object Processor {
     }
 
     /**
+     * نسخة 20: لو ركن من أركان نموذج الأركان جه جوه الورقة (فبيقص حتة منها ويميّل الكلام)،
+     * وركن نموذج شكل الورقة في نفس الناحية واضح إنه برّاه، ناخد ركن نموذج الشكل.
+     * بنوسّع بس عمرنا ما بنضيّق، فلو نموذج الشكل علّم الكلام بس (أصغر) مفيش حاجة بتتغير.
+     */
+    private fun widen(c: Array<Point>, m: Array<Point>, w: Int, h: Int): Array<Point> {
+        val poly = MatOfPoint2f(*c.map { Point(it.x * 1000, it.y * 1000) }.toTypedArray())
+        var changed = false
+        val out = Array(4) { i ->
+            val outside = Imgproc.pointPolygonTest(poly, Point(m[i].x * 1000, m[i].y * 1000), true) < -12.0
+            if (outside) { changed = true; m[i] } else c[i]
+        }
+        if (!changed) return c
+        val o = order(out.toList())
+        return if (plausible(o, w, h, 0.08) && contains(o, c)) o else c
+    }
+
+    /**
      * نسخة 18: نموذج الأركان (CornerNet) هو الأساس.
      * نموذج الشكل (U2Net) ساعات بيعلّم الكلام بس مش الورقة (لو الورقة مالية الكادر وفيها سطرين)،
      * فمبقاش يلغي رأي نموذج الأركان إلا لو لقى ورقة أكبر منه وشايلاه جواها.
@@ -109,8 +126,9 @@ object Processor {
             } catch (e: Throwable) { }
             val c = cn
             if (c != null) {
-                val mm = mq
-                return if (mm != null && normArea(mm) > 1.3 * normArea(c) && contains(mm, c)) mm else c
+                val mm = mq ?: return c
+                if (normArea(mm) > 1.3 * normArea(c) && contains(mm, c)) return mm
+                return widen(c, mm, bw, bh)
             }
             // 3) الورقة الفاتحة عن الخلفية الأغمق
             var oq: Array<Point>? = null
@@ -433,7 +451,12 @@ object Processor {
         return s[lo] + (s[hi] - s[lo]) * (pos - lo)
     }
 
-    fun straighten(gray: Mat, useMargins: Boolean = true): Mat? {
+    /**
+     * minLean > 0: يشتغل بس لو هامش الكلام (حافة السطور) لسه مايل أكتر من كده.
+     * نسخة 20: لو هامش واحد بس واضح (زي الكلام العربي: اليمين مستقيم والشمال مش منتظم)
+     * بنعدل على الهامش ده والناحية التانية موازية له.
+     */
+    fun straighten(gray: Mat, useMargins: Boolean = true, minLean: Double = 0.0): Mat? {
         val w0 = gray.cols(); val h0 = gray.rows(); val s = 1000.0 / w0
         val g = Mat(); Imgproc.resize(gray, g, Size(), s, s, Imgproc.INTER_AREA)
         val wd = g.cols().toDouble(); val hd = g.rows().toDouble()
@@ -475,10 +498,20 @@ object Processor {
         fun isect(yc: Double, s2: Double, a0: Double, b0: Double): Point {
             val y = (yc + s2 * (a0 - wd / 2)) / (1 - s2 * b0); return Point(a0 + b0 * y, y)
         }
+        if (minLean > 0) {
+            val lean = maxOf(if (fr.n >= 4) abs(fr.b) else 0.0, if (fl.n >= 4) abs(fl.b) else 0.0)
+            if (lean < minLean) return null
+        }
+        val one = if (fr.n >= fl.n) fr else fl
+        val ym0 = (ytop + ybot) / 2
         val src: Array<Point> = if (useMargins && fr.n >= 4 && fl.n >= 4) arrayOf(
             isect(ytop, stop, fl.a, fl.b), isect(ytop, stop, fr.a, fr.b),
             isect(ybot, sbot, fr.a, fr.b), isect(ybot, sbot, fl.a, fl.b))
-        else {
+        else if (useMargins && one.n >= 5) {
+            val la = wd * 0.1 - one.b * ym0; val ra = wd * 0.9 - one.b * ym0
+            arrayOf(isect(ytop, stop, la, one.b), isect(ytop, stop, ra, one.b),
+                isect(ybot, sbot, ra, one.b), isect(ybot, sbot, la, one.b))
+        } else {
             val a1 = wd * 0.1; val a2 = wd * 0.9
             arrayOf(Point(a1, hy(ytop, stop, a1)), Point(a2, hy(ytop, stop, a2)),
                 Point(a2, hy(ybot, sbot, a2)), Point(a1, hy(ybot, sbot, a1)))
@@ -495,9 +528,28 @@ object Processor {
         val moved = MatOfPoint2f(); Core.perspectiveTransform(corners, moved, mtx)
         val a = corners.toArray(); val bb = moved.toArray()
         for (i in 0 until 4) if (abs(a[i].x - bb[i].x) > 0.25 * w0 || abs(a[i].y - bb[i].y) > 0.25 * w0) return null
+        // نسخة 20: التعديل مايزقّش أي كلام برّه الصفحة (كان ممكن يقص حتة من الحافة)
+        val box = inkBox(ink)
+        if (box != null) {
+            val ms = Imgproc.getPerspectiveTransform(MatOfPoint2f(*src), MatOfPoint2f(*dst))
+            val mb = MatOfPoint2f(); Core.perspectiveTransform(box, mb, ms)
+            if (mb.toArray().any { it.x < 0 || it.y < 0 || it.x > wd || it.y > hd }) return null
+        }
         val out = Mat()
         Imgproc.warpPerspective(gray, out, mtx, Size(w0.toDouble(), h0.toDouble()), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
         return out
+    }
+
+    /** حدود الكلام (من غير النقط الصغيرة المتفرقة) كأربع أركان */
+    private fun inkBox(ink: Mat): MatOfPoint2f? {
+        val cols = Mat(); Core.reduce(ink, cols, 0, Core.REDUCE_SUM, CvType.CV_64F)
+        val rows = Mat(); Core.reduce(ink, rows, 1, Core.REDUCE_SUM, CvType.CV_64F)
+        val cv = DoubleArray(ink.cols()) { cols.get(0, it)[0] }; val rv = DoubleArray(ink.rows()) { rows.get(it, 0)[0] }
+        val x0 = cv.indexOfFirst { it > 3 * 255 }; val x1 = cv.indexOfLast { it > 3 * 255 }
+        val y0 = rv.indexOfFirst { it > 3 * 255 }; val y1 = rv.indexOfLast { it > 3 * 255 }
+        if (x0 < 0 || y0 < 0 || x1 <= x0 || y1 <= y0) return null
+        return MatOfPoint2f(Point(x0.toDouble(), y0.toDouble()), Point(x1.toDouble(), y0.toDouble()),
+            Point(x1.toDouble(), y1.toDouble()), Point(x0.toDouble(), y1.toDouble()))
     }
 
     /** آخر خطوة: الإطار المطبوع أو حدود الجدول يمين وشمال يبقوا رأسيين بالظبط */
@@ -666,7 +718,9 @@ object Processor {
     fun fullStraighten(gray: Mat): Mat {
         var g = deskew(gray)
         if (g !== gray) gray.release()
-        val useMargins = verticalLines(g).first.isEmpty()
+        // خطوط رأسية قريبة من حافة الصورة دي غالبًا حرف الورقة نفسه مش إطار مطبوع، فمبتلغيش التعديل بالهوامش
+        val (vl, vw, _) = verticalLines(g)
+        val useMargins = vl.none { it[0] > 0.15 * vw && it[0] < 0.85 * vw }
         for (i in 0 until 2) {
             val st = straighten(g, useMargins) ?: break
             if (st !== g) g.release()
@@ -674,8 +728,13 @@ object Processor {
         }
         val fr = frameFix(g); if (fr !== g) g.release(); g = fr
         val sd = sideFix(g); if (sd !== g) g.release(); g = sd
-        val cv = curveFix(g); if (cv !== g) g.release()
-        return cv
+        val cv = curveFix(g); if (cv !== g) g.release(); g = cv
+        // نسخة 20: لو هامش الكلام لسه مايل بعد كل ده (أكتر من درجة تقريبًا) نعدله مرة أخيرة
+        if (!vl.any { it[0] > 0.15 * vw && it[0] < 0.85 * vw }) {
+            val last = straighten(g, true, 0.018)
+            if (last != null) { g.release(); g = last }
+        }
+        return g
     }
 
     // ---------- الكل مع بعض ----------
@@ -717,7 +776,7 @@ object Processor {
     }
 
     /**
-     * نسخة 19:
+     * نسخة 19 (ونسخة 20 زودت: تصليح ركن جه جوه الورقة + تعديل أخير لو هامش الكلام لسه مايل):
      * 1) الورقة بتتمط لمستطيل (والأركان التلقائية بتتوسع شوية عشان مايتقصش كلام الحواف)
      * 2) تبييض + لف لو بالعرض (من غير قلب تلقائي)
      * 3) لو الكلام المطبوع نفسه مايل جوه الورقة (زي صورة ضوئية متصورة مايلة):

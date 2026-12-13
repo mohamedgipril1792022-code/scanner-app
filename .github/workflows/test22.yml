@@ -1,6 +1,6 @@
-name: Build test 21 APK
+name: Build test 22 APK
 
-# النسخة التجريبية (21): بتتبني من الفرع ده بس وبتنزل في إصدار تجريبي لوحده
+# النسخة التجريبية (22): بتتبني من الفرع ده بس وبتنزل في إصدار تجريبي لوحده
 # (الإصدار «latest» اللي البرنامج بيحدّث منه مش بيتلمس)
 on:
   push:
@@ -27,18 +27,18 @@ jobs:
           mkdir -p app/src/main/assets
           curl -L --fail -o app/src/main/assets/u2netp.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
           echo "8e83ca70e441ab06c318d82300c84806  app/src/main/assets/u2netp.onnx" | md5sum -c
-      # رقم البناء 41: أعلى من الرسمية 20 (40) عشان تتركب فوقها من غير ما تمسح البرنامج
+      # رقم البناء 42: أعلى من الرسمية 20 (40) وتجريبية 21 (41) عشان تتركب فوقها من غير ما تمسح البرنامج
       - name: Build
-        run: gradle assembleRelease -Pvc=41 --stacktrace
+        run: gradle assembleRelease -Pvc=42 --stacktrace
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk Scanner-test21.apk
+        run: cp app/build/outputs/apk/release/app-release.apk Scanner-test22.apk
       - name: Publish test release (not latest)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: test21
+          tag_name: test22
           target_commitish: ${{ github.sha }}
-          name: "My Scanner 21 - نسخة تجريبية"
-          body: "نسخة 21 التجريبية: لو الورقة فيها إطار مطبوع بيتعدل لمستطيل بالظبط حتى لو الصورة متصورة فوق ورق تاني، والصفحة اللي بالعرض بتتلف في الاتجاه الصح. الإصدار الرسمي latest لسه على نسخة 20."
+          name: "My Scanner 22 - نسخة تجريبية"
+          body: "نسخة 22 التجريبية: بتقص الورقة اللي فوق بس على حرفها (من غير الورق اللي تحتها)، ولو الأركان قصّت كلام بتوسّع الناحية دي بس، وبعدين بتعدل الميل والإطار. الإصدار الرسمي latest لسه على نسخة 20."
           prerelease: true
           make_latest: false
-          files: Scanner-test21.apk
+          files: Scanner-test22.apk

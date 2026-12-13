@@ -128,7 +128,8 @@ object Processor {
             if (c != null) {
                 val mm = mq ?: return c
                 if (normArea(mm) > 1.3 * normArea(c) && contains(mm, c)) return mm
-                return widen(c, mm, bw, bh)
+                // نسخة 22: مبقيناش نوسّع ناحية نموذج الشكل (كان بيدخّل الورق اللي تحت)؛ الحرف المقصوص بيتصلح بـ fitToPrint
+                return c
             }
             // 3) الورقة الفاتحة عن الخلفية الأغمق
             var oq: Array<Point>? = null
@@ -418,6 +419,7 @@ object Processor {
         val out = Mat()
         Imgproc.warpAffine(gray, out, Imgproc.getRotationMatrix2D(Point(gray.cols() / 2.0, gray.rows() / 2.0), bestA, 1.0),
             gray.size(), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        trackAffine(Imgproc.getRotationMatrix2D(Point(gray.cols() / 2.0, gray.rows() / 2.0), bestA, 1.0), gray.cols(), gray.rows())
         return out
     }
 
@@ -539,6 +541,7 @@ object Processor {
         if (mb.toArray().any { it.x < 0 || it.y < 0 || it.x > wd || it.y > hd }) return null
         val out = Mat()
         Imgproc.warpPerspective(gray, out, mtx, Size(w0.toDouble(), h0.toDouble()), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        trackPersp(mtx, w0, h0)
         return out
     }
 
@@ -627,6 +630,7 @@ object Processor {
         for (i in 0 until 4) if (abs(a[i].x - bb[i].x) > 0.2 * w0 || abs(a[i].y - bb[i].y) > 0.2 * w0) return null
         val out = Mat()
         Imgproc.warpPerspective(gray, out, mtx, Size(w0.toDouble(), h0.toDouble()), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        trackPersp(mtx, w0, h0)
         return out
     }
 
@@ -661,8 +665,10 @@ object Processor {
             Point(left.mid / s, y1 / s), Point(right.mid / s, y1 / s),
             Point(right.mid / s, y2 / s), Point(left.mid / s, y2 / s))
         val out = Mat()
-        Imgproc.warpPerspective(gray, out, Imgproc.getPerspectiveTransform(src, dst), Size(w0.toDouble(), h0.toDouble()),
+        val pm = Imgproc.getPerspectiveTransform(src, dst)
+        Imgproc.warpPerspective(gray, out, pm, Size(w0.toDouble(), h0.toDouble()),
             Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        trackPersp(pm, w0, h0); pm.release()
         return out
     }
 
@@ -741,6 +747,8 @@ object Processor {
         val mapY = Mat(h0, w0, CvType.CV_32F); mapY.put(0, 0, my)
         val out = Mat()
         Imgproc.remap(gray, out, mapX, mapY, Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        trackRemap(mapX, mapY)
+        mapX.release(); mapY.release()
         return out
     }
 
@@ -790,7 +798,131 @@ object Processor {
         val mapY = Mat(h0, w0, CvType.CV_32F); mapY.put(0, 0, my)
         val out = Mat()
         Imgproc.remap(gray, out, mapX, mapY, Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        trackRemap(mapX, mapY)
+        mapX.release(); mapY.release()
         return out
+    }
+
+    // ---------- نسخة 22: متابعة حدود الورقة نفسها خلال كل خطوات التعديل ----------
+    // كل مطّ/لف بيتعمل على الصفحة بيتعمل كمان على "قناع" الورقة، فنعرف في الآخر فين الورقة بالظبط
+    // ونقص عليها ونبيّض أي حاجة جت من برّاها (ورق تحت/خلفية)
+    private val trackTL = ThreadLocal<Mat?>()
+
+    private fun trackPersp(m: Mat, w: Int, h: Int) {
+        val t = trackTL.get() ?: return
+        if (t.cols() != w || t.rows() != h) return
+        val o = Mat()
+        Imgproc.warpPerspective(t, o, m, Size(w.toDouble(), h.toDouble()), Imgproc.INTER_NEAREST, Core.BORDER_CONSTANT, Scalar(0.0))
+        t.release(); trackTL.set(o)
+    }
+
+    private fun trackAffine(m: Mat, w: Int, h: Int) {
+        val t = trackTL.get()
+        if (t == null || t.cols() != w || t.rows() != h) { m.release(); return }
+        val o = Mat()
+        Imgproc.warpAffine(t, o, m, Size(w.toDouble(), h.toDouble()), Imgproc.INTER_NEAREST, Core.BORDER_CONSTANT, Scalar(0.0))
+        m.release(); t.release(); trackTL.set(o)
+    }
+
+    private fun trackRemap(mx: Mat, my: Mat) {
+        val t = trackTL.get() ?: return
+        if (t.cols() != mx.cols() || t.rows() != mx.rows()) return
+        val o = Mat()
+        Imgproc.remap(t, o, mx, my, Imgproc.INTER_NEAREST, Core.BORDER_CONSTANT, Scalar(0.0))
+        t.release(); trackTL.set(o)
+    }
+
+    // ---------- نسخة 22: لو الأركان جت جوه الورقة وقصّت كلام أو خط الإطار، نوسّع الناحية دي بس ----------
+    /** أنهي ناحية من الصفحة الممطوطة بتقطع كلام (حروف أو خطوط داخلة في الحرف) يبقى الركن ضيق هناك */
+    private fun cutSides(g0: Mat): Map<String, List<Double>> {
+        val s = 800.0 / g0.cols()
+        val sm = Mat(); Imgproc.resize(g0, sm, Size(), s, s, Imgproc.INTER_AREA)
+        val w = sm.cols(); val h = sm.rows()
+        val ink = Mat(); Imgproc.threshold(sm, ink, 120.0, 1.0, Imgproc.THRESH_BINARY_INV)   // <=120 حبر
+        sm.release()
+        val labels = Mat(); val st = Mat(); val cen = Mat()
+        val n = Imgproc.connectedComponentsWithStats(ink, labels, st, cen, 8, CvType.CV_32S)
+        labels.release()
+        val res = linkedMapOf("top" to mutableListOf<Double>(), "rig" to mutableListOf(), "bot" to mutableListOf(), "lef" to mutableListOf())
+        val S = IntArray(n * 5); st.get(0, 0, S)
+        val C = DoubleArray(n * 2); cen.get(0, 0, C)
+        for (k in 1 until n) {
+            val x = S[k * 5]; val y = S[k * 5 + 1]; val cw = S[k * 5 + 2]; val ch = S[k * 5 + 3]; val a = S[k * 5 + 4]
+            val cx = C[k * 2]; val cy = C[k * 2 + 1]
+            if (a < 15) continue
+            if (y <= 1 && ch >= 0.018 * h && cw < 0.25 * w) res["top"]!!.add(cx / w)
+            if (y + ch >= h - 1 && ch >= 0.018 * h && cw < 0.25 * w) res["bot"]!!.add(1 - cx / w)
+            if (x <= 1 && cw >= 0.012 * w && ch < 0.25 * h) res["lef"]!!.add(1 - cy / h)
+            if (x + cw >= w - 1 && cw >= 0.012 * w && ch < 0.25 * h) res["rig"]!!.add(cy / h)
+        }
+        fun mark(k: String) { val l = res[k]!!; if (l.size < 3) { l.clear(); l.addAll(listOf(0.5, 0.5, 0.5)) } }
+        // خط إطار طويل داخل في الحرف بعيد عن الأركان: الورقة مكمّلة بعد الحرف ده
+        for (k in 1 until n) {
+            val x = S[k * 5]; val y = S[k * 5 + 1]; val cw = S[k * 5 + 2]; val ch = S[k * 5 + 3]
+            if (ch >= 0.4 * h && x > 0.03 * w && x + cw < 0.97 * w) {
+                if (y <= 1) mark("top")
+                if (y + ch >= h - 1) mark("bot")
+            }
+            if (cw >= 0.4 * w && y > 0.03 * h && y + ch < 0.97 * h) {
+                if (x <= 1) mark("lef")
+                if (x + cw >= w - 1) mark("rig")
+            }
+        }
+        // خط مطبوع لازق في الحرف: الورق دايمًا ليه هامش برّا الإطار
+        val b = max(2, (0.02 * h).toInt()); val bw = max(2, (0.02 * w).toInt())
+        val inkF = Mat(); ink.convertTo(inkF, CvType.CV_64F)
+        fun bandMax(r: Mat, dim: Int): Double {
+            val red = Mat(); Core.reduce(r, red, dim, Core.REDUCE_AVG, CvType.CV_64F)
+            val mx = Core.minMaxLoc(red).maxVal; red.release(); return mx
+        }
+        if (bandMax(inkF.submat(0, b, 0, w), 1) >= 0.5) mark("top")
+        if (bandMax(inkF.submat(h - b, h, 0, w), 1) >= 0.5) mark("bot")
+        if (bandMax(inkF.submat(0, h, 0, bw), 0) >= 0.5) mark("lef")
+        if (bandMax(inkF.submat(0, h, w - bw, w), 0) >= 0.5) mark("rig")
+        inkF.release(); ink.release(); st.release(); cen.release()
+        return res
+    }
+
+    /** يحرّك ركنين الناحية دي لبرّه (أكتر ناحية الطرف اللي فيه الكلام المقصوص) */
+    private fun grow(q: Array<Point>, side: String, ts: List<Double>, f: Double = 0.035): Array<Point> {
+        val o = Array(4) { Point(q[it].x, q[it].y) }
+        val cx = q.sumOf { it.x } / 4; val cy = q.sumOf { it.y } / 4
+        val (i0, i1) = when (side) { "top" -> 0 to 1; "rig" -> 1 to 2; "bot" -> 2 to 3; else -> 3 to 0 }
+        val mt = ts.average()
+        val (w0, w1) = if (mt in 0.35..0.65) 1.0 to 1.0 else if (mt > 0.65) 0.3 to 1.6 else 1.6 to 0.3
+        val a = q[i0]; val bb = q[i1]
+        val dx = bb.x - a.x; val dy = bb.y - a.y; val len = sqrt(dx * dx + dy * dy)
+        if (len < 1e-9) return q
+        var nx = -dy / len; var ny = dx / len
+        if (((a.x + bb.x) / 2 - cx) * nx + ((a.y + bb.y) / 2 - cy) * ny < 0) { nx = -nx; ny = -ny }
+        val opp = q[(i0 + 2) % 4]
+        val span = sqrt((opp.x - a.x) * (opp.x - a.x) + (opp.y - a.y) * (opp.y - a.y))
+        for ((i, wt) in listOf(i0 to w0, i1 to w1)) {
+            o[i] = Point((o[i].x + nx * f * span * wt).coerceIn(0.0, 1.0), (o[i].y + ny * f * span * wt).coerceIn(0.0, 1.0))
+        }
+        return o
+    }
+
+    /** يكبّر الأركان لحد ما مايبقاش فيه كلام مقصوص على أي حرف (5 مرات بالكتير) */
+    private fun fitToPrint(rgba: Mat, q0: Array<Point>): Array<Point> {
+        var q = q0
+        // نسخة صغيرة تكفي للفحص وأسرع
+        val sc = minOf(1.0, 1400.0 / max(rgba.cols(), rgba.rows()))
+        val small = Mat(); Imgproc.resize(rgba, small, Size(), sc, sc, Imgproc.INTER_AREA)
+        val W = small.cols().toDouble(); val H = small.rows().toDouble()
+        try {
+            for (i in 0 until 5) {
+                val wp = warp(small, Array(4) { Point(q[it].x * W, q[it].y * H) })
+                val g = enhance(wp, 1000); wp.release()
+                val cs = cutSides(g); g.release()
+                val bad = cs.filter { it.value.size >= 3 }
+                if (bad.isEmpty()) break
+                for ((sd, ts) in bad) q = grow(q, sd, ts)
+            }
+        } catch (e: Throwable) {
+            return q0
+        } finally { small.release() }
+        return q
     }
 
     fun fullStraighten(gray: Mat): Mat {
@@ -873,22 +1005,43 @@ object Processor {
      */
     private fun processAt(orig: File, outFile: File, manual: Array<Point>?, rotation: Int?, side: Int): Result {
         val bmp = loadOriented(orig, side)
-        val q = manual?.let { order(it.toList()) } ?: detect(bmp)
-        val qUse = if (manual == null && !isFullFrame(q)) expand(q) else q
+        var q = manual?.let { order(it.toList()) } ?: detect(bmp)
         val rgba = Mat(); Utils.bitmapToMat(bmp, rgba)
-        val qa = Array(4) { Point(qUse[it].x * bmp.width, qUse[it].y * bmp.height) }
+        val bw = bmp.width; val bh = bmp.height
         bmp.recycle()
+        // نسخة 22: مفيش توسيع ثابت للأركان (كان بيدخّل الورق اللي تحت)؛ بنوسّع بس الناحية اللي قاصّة كلام
+        if (manual == null && !isFullFrame(q)) q = fitToPrint(rgba, q)
+        val qa = Array(4) { Point(q[it].x * bw, q[it].y * bh) }
         val warped = warp(rgba, qa); rgba.release()
         val enh = enhance(warped); warped.release()
         var g = trim(enh, 0.006); enh.release()
         val deg = rotation ?: autoRotateDeg(g)
         val rot = rotateBy(g, deg); if (rot !== g) g.release(); g = rot
-        val cl = edgeClean(g, 0.08); if (cl !== g) g.release(); g = cl
-        val p = (0.08 * g.cols()).toInt()
+        val cl = edgeClean(g, 0.03); if (cl !== g) g.release(); g = cl
+        // هامش أبيض واسع عشان التعديل مايزقّش حاجة برّا الصورة، وقناع للورقة بيتحرك معاها
+        val p = (0.25 * g.cols()).toInt()
         val padded = Mat(); Core.copyMakeBorder(g, padded, p, p, p, p, Core.BORDER_CONSTANT, Scalar(255.0))
+        val m0 = Mat.zeros(padded.rows(), padded.cols(), CvType.CV_8U)
+        m0.submat(p, p + g.rows(), p, p + g.cols()).setTo(Scalar(255.0))
         g.release()
-        g = fullStraighten(padded)          // تعديل ميل الكلام والإطار من غير ما يتقص حاجة من الأركان
-        val cs = cropContent(g, 0.04); if (cs !== g) g.release(); g = cs
+        trackTL.set(m0)
+        var mask: Mat? = null
+        try {
+            g = fullStraighten(padded)          // تعديل ميل الكلام والإطار
+        } finally {
+            mask = trackTL.get() ?: m0; trackTL.set(null)
+        }
+
+        // القص على الورقة نفسها بالظبط، وأي حاجة برّاها تبقى بيضا
+        val bin = Mat(); Imgproc.threshold(mask!!, bin, 127.0, 255.0, Imgproc.THRESH_BINARY); mask!!.release()
+        val r = Imgproc.boundingRect(bin)
+        if (r.width > 10 && r.height > 10) {
+            val notPage = Mat(); Core.bitwise_not(bin, notPage)
+            g.setTo(Scalar(255.0), notPage); notPage.release()
+            val c = g.submat(r).clone(); g.release(); g = c
+        }
+        bin.release()
+        val ec = edgeClean(g, 0.02); if (ec !== g) g.release(); g = ec
         val tmp = File(outFile.path + ".tmp.jpg")
         Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 78, Imgcodecs.IMWRITE_JPEG_OPTIMIZE, 1))
         g.release()

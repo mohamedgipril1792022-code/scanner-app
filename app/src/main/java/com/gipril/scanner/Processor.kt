@@ -279,7 +279,8 @@ object Processor {
         for (k in 1 until n) {
             val x = stats.get(k, Imgproc.CC_STAT_LEFT)[0].toInt(); val y = stats.get(k, Imgproc.CC_STAT_TOP)[0].toInt()
             val cw = stats.get(k, Imgproc.CC_STAT_WIDTH)[0].toInt(); val ch = stats.get(k, Imgproc.CC_STAT_HEIGHT)[0].toInt()
-            if (cw < 0.15 * w || ch < 8 || ch > 0.06 * h) continue
+            // نسخة 21: السطور القصيرة كمان بتصوّت (كانت صفحة بالعرض بتتلف بالمقلوب)
+            if (cw < 0.04 * w || ch < 8 || ch > 0.06 * h || cw < 3 * ch) continue
             Core.reduce(ink.submat(y, y + ch, x, x + cw), prof, 1, Core.REDUCE_SUM, CvType.CV_64F)
             val p = DoubleArray(ch) { prof.get(it, 0)[0] }
             if (p.sum() == 0.0) continue
@@ -470,6 +471,7 @@ object Processor {
         Imgproc.findContours(blob, cs, Mat(), Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_NONE)
         val sl = ArrayList<Double>(); val cc = ArrayList<Double>(); val xl = ArrayList<Double>()
         val xr = ArrayList<Double>(); val ww = ArrayList<Double>()
+        var by0 = Double.MAX_VALUE; var by1 = 0.0
         val line = Mat()
         for (c in cs) {
             val r = Imgproc.boundingRect(c)
@@ -482,6 +484,7 @@ object Processor {
             val slope = vy / vx
             sl.add(slope); cc.add(y0 - slope * x0)
             xl.add(p.minOf { it.x }); xr.add(p.maxOf { it.x }); ww.add(r.width.toDouble())
+            by0 = minOf(by0, r.y.toDouble()); by1 = maxOf(by1, (r.y + r.height).toDouble())
         }
         if (sl.size < 5) return null
         val ymid = DoubleArray(sl.size) { cc[it] + sl[it] * wd / 2 }
@@ -528,28 +531,103 @@ object Processor {
         val moved = MatOfPoint2f(); Core.perspectiveTransform(corners, moved, mtx)
         val a = corners.toArray(); val bb = moved.toArray()
         for (i in 0 until 4) if (abs(a[i].x - bb[i].x) > 0.25 * w0 || abs(a[i].y - bb[i].y) > 0.25 * w0) return null
-        // نسخة 20: التعديل مايزقّش أي كلام برّه الصفحة (كان ممكن يقص حتة من الحافة)
-        val box = inkBox(ink)
-        if (box != null) {
-            val ms = Imgproc.getPerspectiveTransform(MatOfPoint2f(*src), MatOfPoint2f(*dst))
-            val mb = MatOfPoint2f(); Core.perspectiveTransform(box, mb, ms)
-            if (mb.toArray().any { it.x < 0 || it.y < 0 || it.x > wd || it.y > hd }) return null
-        }
+        // التعديل مايزقّش سطور الكلام برّه الصفحة.
+        // نسخة 21: بنقيس على السطور بس؛ في 20 كان بيحسب ظل وحواف الورق اللي تحت، فكان بيوقف التعديل كتير
+        val box = MatOfPoint2f(Point(xl.min(), by0), Point(xr.max(), by0), Point(xr.max(), by1), Point(xl.min(), by1))
+        val ms = Imgproc.getPerspectiveTransform(MatOfPoint2f(*src), MatOfPoint2f(*dst))
+        val mb = MatOfPoint2f(); Core.perspectiveTransform(box, mb, ms)
+        if (mb.toArray().any { it.x < 0 || it.y < 0 || it.x > wd || it.y > hd }) return null
         val out = Mat()
         Imgproc.warpPerspective(gray, out, mtx, Size(w0.toDouble(), h0.toDouble()), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
         return out
     }
 
-    /** حدود الكلام (من غير النقط الصغيرة المتفرقة) كأربع أركان */
-    private fun inkBox(ink: Mat): MatOfPoint2f? {
-        val cols = Mat(); Core.reduce(ink, cols, 0, Core.REDUCE_SUM, CvType.CV_64F)
-        val rows = Mat(); Core.reduce(ink, rows, 1, Core.REDUCE_SUM, CvType.CV_64F)
-        val cv = DoubleArray(ink.cols()) { cols.get(0, it)[0] }; val rv = DoubleArray(ink.rows()) { rows.get(it, 0)[0] }
-        val x0 = cv.indexOfFirst { it > 3 * 255 }; val x1 = cv.indexOfLast { it > 3 * 255 }
-        val y0 = rv.indexOfFirst { it > 3 * 255 }; val y1 = rv.indexOfLast { it > 3 * 255 }
-        if (x0 < 0 || y0 < 0 || x1 <= x0 || y1 <= y0) return null
-        return MatOfPoint2f(Point(x0.toDouble(), y0.toDouble()), Point(x1.toDouble(), y0.toDouble()),
-            Point(x1.toDouble(), y1.toDouble()), Point(x0.toDouble(), y1.toDouble()))
+    /**
+     * نسخة 21: لو الورقة فيها إطار مطبوع (مستطيل بخطوط رفيعة شايل الكلام كله)
+     * بنلاقي أضلاعه الأربعة ونفرده لمستطيل بالظبط. ده بيصلح الميل حتى لو أركان الورقة
+     * اتمسكت من الورق اللي تحتها. null = مفيش إطار واضح.
+     */
+    fun frameRect(gray: Mat): Mat? {
+        val w0 = gray.cols(); val h0 = gray.rows(); val s = 1000.0 / w0
+        val g = Mat(); Imgproc.resize(gray, g, Size(), s, s, Imgproc.INTER_AREA)
+        val wd = g.cols(); val hd = g.rows()
+        val ink = Mat()
+        Imgproc.adaptiveThreshold(g, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
+        g.release()
+        val segs = Mat()
+        Imgproc.HoughLinesP(ink, segs, 1.0, Math.PI / 720, (0.1 * wd).toInt(), 0.2 * wd, 0.03 * wd)
+        val px = ByteArray(wd * hd); ink.get(0, 0, px)
+        fun on(x: Double, y: Double): Boolean {
+            val xi = Math.round(x).toInt().coerceIn(0, wd - 1); val yi = Math.round(y).toInt().coerceIn(0, hd - 1)
+            return px[yi * wd + xi].toInt() != 0
+        }
+        // خط مطبوع رفيع: حبر على الخط نفسه، وفاضي جنبه (مش سطر كلام تخين)
+        fun thin(x1: Double, y1: Double, x2: Double, y2: Double): Boolean {
+            val len = sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1))
+            val n = maxOf(20, (len / 3).toInt()); val nx = -(y2 - y1) / len; val ny = (x2 - x1) / len
+            fun frac(o: Double): Double {
+                var k = 0
+                for (i in 0 until n) { val t = i / (n - 1.0); if (on(x1 + (x2 - x1) * t + nx * o, y1 + (y2 - y1) * t + ny * o)) k++ }
+                return k.toDouble() / n
+            }
+            val c = maxOf(frac(-1.0), frac(0.0), frac(1.0)); val side = (frac(-6.0) + frac(6.0)) / 2
+            return c >= 0.6 && side <= 0.25
+        }
+        val hl = ArrayList<DoubleArray>(); val vl = ArrayList<DoubleArray>()   // mid, a, b, len
+        for (i in 0 until segs.rows()) {
+            val l = segs.get(i, 0); val x1 = l[0]; val y1 = l[1]; val x2 = l[2]; val y2 = l[3]
+            val dx = x2 - x1; val dy = y2 - y1
+            val horiz = abs(dy) <= 0.2 * abs(dx); val vert = abs(dx) <= 0.2 * abs(dy)
+            if (!horiz && !vert) continue
+            if (!thin(x1, y1, x2, y2)) continue
+            if (horiz) { val b = dy / dx; val a = y1 - b * x1; hl.add(doubleArrayOf(a + b * wd / 2, a, b, abs(dx))) }   // y = a + b x
+            else { val b = dx / dy; val a = x1 - b * y1; vl.add(doubleArrayOf(a + b * hd / 2, a, b, abs(dy))) }      // x = a + b y
+        }
+        segs.release()
+        // الخطوط اللي على نفس المكان تبقى خط واحد: أطول حتة فيه + مجموع الأطوال
+        fun groups(l: List<DoubleArray>): List<DoubleArray> {
+            val out = ArrayList<ArrayList<DoubleArray>>()
+            for (v in l.sortedBy { it[0] }) {
+                if (out.isNotEmpty() && abs(v[0] - out.last().last()[0]) < 8) out.last().add(v) else out.add(arrayListOf(v))
+            }
+            return out.map { gp -> val best = gp.maxBy { it[3] }; doubleArrayOf(best[0], best[1], best[2], gp.sumOf { it[3] }) }
+        }
+        val hg = groups(hl); val vg = groups(vl)
+        fun pick(gs: List<DoubleArray>, lo: Double, hi: Double, span: Int, first: Boolean): DoubleArray? {
+            val c = gs.filter { it[0] in lo..hi && it[3] >= 0.5 * span }
+            return if (first) c.minByOrNull { it[0] } else c.maxByOrNull { it[0] }
+        }
+        val top = pick(hg, 0.0, 0.45 * hd, wd, true); val bot = pick(hg, 0.55 * hd, hd.toDouble(), wd, false)
+        val lef = pick(vg, 0.0, 0.45 * wd, hd, true); val rig = pick(vg, 0.55 * wd, wd.toDouble(), hd, false)
+        if (top == null || bot == null || lef == null || rig == null) { ink.release(); return null }
+        fun cross(h: DoubleArray, v: DoubleArray): Point {
+            val y = (h[1] + h[2] * v[1]) / (1 - h[2] * v[2]); return Point(v[1] + v[2] * y, y)
+        }
+        val q = arrayOf(cross(top, lef), cross(top, rig), cross(bot, rig), cross(bot, lef))
+        val qi = MatOfPoint(*q.map { Point(Math.round(it.x).toDouble(), Math.round(it.y).toDouble()) }.toTypedArray())
+        if (!Imgproc.isContourConvex(qi) || Imgproc.contourArea(MatOfPoint2f(*q)) < 0.25 * wd * hd) { ink.release(); return null }
+        // الإطار الحقيقي شايل الكلام: أغلب الحبر جواه
+        val msk = Mat.zeros(hd, wd, CvType.CV_8U); Imgproc.fillConvexPoly(msk, qi, Scalar(255.0))
+        Imgproc.dilate(msk, msk, Mat.ones(9, 9, CvType.CV_8U))
+        val tot = Core.countNonZero(ink).toDouble()
+        val inside = Mat(); Core.bitwise_and(ink, msk, inside)
+        val outside = tot - Core.countNonZero(inside)
+        msk.release(); inside.release(); ink.release()
+        if (tot > 0 && outside > 0.15 * tot) return null
+        if (maxOf(abs(top[2]), abs(bot[2]), abs(lef[2]), abs(rig[2])) < 0.004) return gray
+        val w = (dist(q[0], q[1]) + dist(q[3], q[2])) / 2; val h = (dist(q[0], q[3]) + dist(q[1], q[2])) / 2
+        val cx = q.sumOf { it.x } / 4; val cy = q.sumOf { it.y } / 4
+        val dst = arrayOf(Point(cx - w / 2, cy - h / 2), Point(cx + w / 2, cy - h / 2), Point(cx + w / 2, cy + h / 2), Point(cx - w / 2, cy + h / 2))
+        val mtx = Imgproc.getPerspectiveTransform(
+            MatOfPoint2f(*q.map { Point(it.x / s, it.y / s) }.toTypedArray()),
+            MatOfPoint2f(*dst.map { Point(it.x / s, it.y / s) }.toTypedArray()))
+        val corners = MatOfPoint2f(Point(0.0, 0.0), Point(w0.toDouble(), 0.0), Point(w0.toDouble(), h0.toDouble()), Point(0.0, h0.toDouble()))
+        val moved = MatOfPoint2f(); Core.perspectiveTransform(corners, moved, mtx)
+        val a = corners.toArray(); val bb = moved.toArray()
+        for (i in 0 until 4) if (abs(a[i].x - bb[i].x) > 0.2 * w0 || abs(a[i].y - bb[i].y) > 0.2 * w0) return null
+        val out = Mat()
+        Imgproc.warpPerspective(gray, out, mtx, Size(w0.toDouble(), h0.toDouble()), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        return out
     }
 
     /** آخر خطوة: الإطار المطبوع أو حدود الجدول يمين وشمال يبقوا رأسيين بالظبط */
@@ -718,6 +796,15 @@ object Processor {
     fun fullStraighten(gray: Mat): Mat {
         var g = deskew(gray)
         if (g !== gray) gray.release()
+        // نسخة 21: لو فيه إطار مطبوع، هو المرجع (مرتين عشان التاني يكمّل اللي فضل)
+        val fr1 = frameRect(g)
+        if (fr1 != null) {
+            if (fr1 !== g) g.release(); g = fr1
+            val fr2 = frameRect(g)
+            if (fr2 != null && fr2 !== g) { g.release(); g = fr2 }
+            val cv = curveFix(g); if (cv !== g) g.release()
+            return cv
+        }
         // خطوط رأسية قريبة من حافة الصورة دي غالبًا حرف الورقة نفسه مش إطار مطبوع، فمبتلغيش التعديل بالهوامش
         val (vl, vw, _) = verticalLines(g)
         val useMargins = vl.none { it[0] > 0.15 * vw && it[0] < 0.85 * vw }
@@ -776,6 +863,7 @@ object Processor {
     }
 
     /**
+     * نسخة 21 زودت: تعديل على الإطار المطبوع لو موجود، وتدوير أدق للصفحة اللي بالعرض.
      * نسخة 19 (ونسخة 20 زودت: تصليح ركن جه جوه الورقة + تعديل أخير لو هامش الكلام لسه مايل):
      * 1) الورقة بتتمط لمستطيل (والأركان التلقائية بتتوسع شوية عشان مايتقصش كلام الحواف)
      * 2) تبييض + لف لو بالعرض (من غير قلب تلقائي)

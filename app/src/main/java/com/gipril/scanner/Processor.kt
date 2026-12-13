@@ -13,6 +13,8 @@ import java.util.Random
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
+import kotlin.math.sin
+import kotlin.math.cos
 
 /**
  * خطوات المعالجة (نفس اللي اتجربت على صورك):
@@ -234,7 +236,8 @@ object Processor {
 
     // ---------- تبييض الخلفية وتسويد الكلام ----------
     fun enhance(rgba: Mat, targetW: Int = 1600): Mat {
-        val g = Mat(); Imgproc.cvtColor(rgba, g, Imgproc.COLOR_RGBA2GRAY)
+        val g = Mat()
+        if (rgba.channels() == 1) rgba.copyTo(g) else Imgproc.cvtColor(rgba, g, Imgproc.COLOR_RGBA2GRAY)
         // الخلفية تتقاس محليًا علشان ظل الإيد أو الموبايل يتشال من غير بقع
         val sm = Mat(); Imgproc.resize(g, sm, Size(), 0.25, 0.25, Imgproc.INTER_AREA)
         val bg = Mat()
@@ -245,13 +248,13 @@ object Processor {
         Imgproc.resize(bg, bg, g.size(), 0.0, 0.0, Imgproc.INTER_CUBIC)
         val n = Mat(); Core.divide(g, bg, n, 255.0)
         g.release(); bg.release()
-        // درجات الألوان على الدقة الأصلية (بتحافظ على الخطوط الرفيعة زي الإطار)
+        // نسخة 23: نصغّر الأول وبعدين نظبط الدرجات (نفس النتيجة تقريبًا وأسرع بكتير)
+        val s = targetW.toDouble() / n.cols()
+        Imgproc.resize(n, n, Size(), s, s, if (s > 1) Imgproc.INTER_CUBIC else Imgproc.INTER_AREA)
         val f = Mat(); n.convertTo(f, CvType.CV_32F, 1.0 / 255)
         n.release()
         Core.subtract(f, Scalar(0.25), f); Core.multiply(f, Scalar(1.0 / 0.67), f)
         Core.max(f, Scalar(0.0), f); Core.min(f, Scalar(1.0), f)
-        val s = targetW.toDouble() / f.cols()
-        Imgproc.resize(f, f, Size(), s, s, if (s > 1) Imgproc.INTER_CUBIC else Imgproc.INTER_AREA)
         val bl = Mat(); Imgproc.GaussianBlur(f, bl, Size(0.0, 0.0), 1.2)
         Core.addWeighted(f, 1.5, bl, -0.5, 0.0, f)
         bl.release()
@@ -403,24 +406,40 @@ object Processor {
         val g = Mat(); Imgproc.resize(gray, g, Size(), s, s, Imgproc.INTER_AREA)
         val ink = Mat()
         Imgproc.adaptiveThreshold(g, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
-        val c = Point(ink.cols() / 2.0, ink.rows() / 2.0)
+        // نسخة 23: بدل ما نلف الصورة كلها 121 مرة، بنحسب كل نقطة حبر هتقع في أنهي سطر لو اتلفت (نفس النتيجة وأسرع بكتير)
+        val iw = ink.cols(); val ih = ink.rows()
+        val px = ByteArray(iw * ih); ink.get(0, 0, px); g.release(); ink.release()
+        var np = 0
+        for (v in px) if (v.toInt() != 0) np++
+        val xs = FloatArray(np); val ys = FloatArray(np)
+        val cx = iw / 2.0; val cy = ih / 2.0
+        run { var k = 0; for (i in px.indices) if (px[i].toInt() != 0) { xs[k] = (i % iw - cx).toFloat(); ys[k] = (i / iw - cy).toFloat(); k++ } }
         var best = -1.0; var bestA = 0.0
-        val r = Mat(); val sums = Mat()
+        val rows = DoubleArray(ih)
         var a = -maxDeg
         while (a <= maxDeg + 1e-6) {
-            Imgproc.warpAffine(ink, r, Imgproc.getRotationMatrix2D(c, a, 1.0), ink.size())
-            Core.reduce(r, sums, 1, Core.REDUCE_SUM, CvType.CV_64F)
-            val mean = MatOfDouble(); val sd = MatOfDouble(); Core.meanStdDev(sums, mean, sd)
-            val v = sd.get(0, 0)[0]
-            if (v > best) { best = v; bestA = a }
+            java.util.Arrays.fill(rows, 0.0)
+            val rad = Math.toRadians(a); val sn = sin(rad); val cs = cos(rad)
+            for (k in 0 until np) {
+                val x = xs[k]; val y = ys[k]
+                val xr = cs * x + sn * y + cx
+                if (xr < 0 || xr > iw - 1) continue
+                val yr = -sn * x + cs * y + cy
+                if (yr < 0 || yr > ih - 1) continue
+                val y0 = yr.toInt(); val f = yr - y0
+                rows[y0] += 1 - f
+                if (y0 + 1 < ih) rows[y0 + 1] += f
+            }
+            var m = 0.0; for (v in rows) m += v; m /= ih
+            var vv = 0.0; for (v in rows) vv += (v - m) * (v - m)
+            if (vv > best) { best = vv; bestA = a }
             a += 0.25
         }
         if (abs(bestA) < 0.2) return gray
         val out = Mat()
         Imgproc.warpAffine(gray, out, Imgproc.getRotationMatrix2D(Point(gray.cols() / 2.0, gray.rows() / 2.0), bestA, 1.0),
             gray.size(), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
-        trackAffine(Imgproc.getRotationMatrix2D(Point(gray.cols() / 2.0, gray.rows() / 2.0), bestA, 1.0), gray.cols(), gray.rows())
-        return out
+        return geoAffine(Imgproc.getRotationMatrix2D(Point(gray.cols() / 2.0, gray.rows() / 2.0), bestA, 1.0), out)
     }
 
     private class Fit(val a: Double, val b: Double, val n: Int)
@@ -541,8 +560,7 @@ object Processor {
         if (mb.toArray().any { it.x < 0 || it.y < 0 || it.x > wd || it.y > hd }) return null
         val out = Mat()
         Imgproc.warpPerspective(gray, out, mtx, Size(w0.toDouble(), h0.toDouble()), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
-        trackPersp(mtx, w0, h0)
-        return out
+        return geoPersp(mtx, out)
     }
 
     /**
@@ -596,15 +614,37 @@ object Processor {
             return out.map { gp -> val best = gp.maxBy { it[3] }; doubleArrayOf(best[0], best[1], best[2], gp.sumOf { it[3] }) }
         }
         val hg = groups(hl); val vg = groups(vl)
-        fun pick(gs: List<DoubleArray>, lo: Double, hi: Double, span: Int, first: Boolean): DoubleArray? {
-            val c = gs.filter { it[0] in lo..hi && it[3] >= 0.5 * span }
-            return if (first) c.minByOrNull { it[0] } else c.maxByOrNull { it[0] }
-        }
-        val top = pick(hg, 0.0, 0.45 * hd, wd, true); val bot = pick(hg, 0.55 * hd, hd.toDouble(), wd, false)
-        val lef = pick(vg, 0.0, 0.45 * wd, hd, true); val rig = pick(vg, 0.55 * wd, wd.toDouble(), hd, false)
-        if (top == null || bot == null || lef == null || rig == null) { ink.release(); return null }
         fun cross(h: DoubleArray, v: DoubleArray): Point {
             val y = (h[1] + h[2] * v[1]) / (1 - h[2] * v[2]); return Point(v[1] + v[2] * y, y)
+        }
+        fun cands(gs: List<DoubleArray>, lo: Double, hi: Double, span: Int, first: Boolean): List<DoubleArray> {
+            val c = gs.filter { it[0] in lo..hi && it[3] >= 0.5 * span }
+            return (if (first) c.sortedBy { it[0] } else c.sortedByDescending { it[0] }).take(4)
+        }
+        // نسخة 23: ركن الإطار الحقيقي فيه الخطين بيتقابلوا فعلًا (حبر على الخطين جنب الركن).
+        // حرف ورقة تانية تحت الورقة خط رفيع برضه، بس الخط العرضي مش بيوصله، فمبنختاروش.
+        fun near(x: Double, y: Double) = on(x, y) || on(x + 1, y) || on(x - 1, y) || on(x, y + 1) || on(x, y - 1)
+        fun cornerS(h: DoubleArray, v: DoubleArray, dx: Int, dy: Int): Double {
+            val p = cross(h, v); var kh = 0; var kv = 0; val n = 12
+            for (i in 0 until n) {
+                val t = 0.005 + 0.035 * i / (n - 1)
+                val xh = p.x + dx * t * wd; if (near(xh, h[1] + h[2] * xh)) kh++
+                val yv = p.y + dy * t * hd; if (near(v[1] + v[2] * yv, yv)) kv++
+            }
+            return (kh + kv) / (2.0 * n)
+        }
+        fun corner(h: DoubleArray, v: DoubleArray, dx: Int, dy: Int) = cornerS(h, v, dx, dy) >= 0.5
+        val tC = cands(hg, 0.0, 0.45 * hd, wd, true); val bC = cands(hg, 0.55 * hd, hd.toDouble(), wd, false)
+        val lC = cands(vg, 0.0, 0.45 * wd, hd, true); val rC = cands(vg, 0.55 * wd, wd.toDouble(), hd, false)
+        if (tC.isEmpty() || bC.isEmpty() || lC.isEmpty() || rC.isEmpty()) { ink.release(); return null }
+        var top = tC[0]; var bot = bC[0]; var lef = lC[0]; var rig = rC[0]
+        run search@{
+            // الخط العرضي فوق وتحت زي ما هو؛ بنراجع بس خطوط اليمين والشمال
+            if (corner(top, lef, 1, 1) && corner(top, rig, -1, 1) && corner(bot, rig, -1, -1) && corner(bot, lef, 1, -1)) return@search
+            for (l in lC) for (r in rC)
+                if (corner(top, l, 1, 1) && corner(top, r, -1, 1) && corner(bot, r, -1, -1) && corner(bot, l, 1, -1)) {
+                    lef = l; rig = r; return@search
+                }
         }
         val q = arrayOf(cross(top, lef), cross(top, rig), cross(bot, rig), cross(bot, lef))
         val qi = MatOfPoint(*q.map { Point(Math.round(it.x).toDouble(), Math.round(it.y).toDouble()) }.toTypedArray())
@@ -630,8 +670,7 @@ object Processor {
         for (i in 0 until 4) if (abs(a[i].x - bb[i].x) > 0.2 * w0 || abs(a[i].y - bb[i].y) > 0.2 * w0) return null
         val out = Mat()
         Imgproc.warpPerspective(gray, out, mtx, Size(w0.toDouble(), h0.toDouble()), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
-        trackPersp(mtx, w0, h0)
-        return out
+        return geoPersp(mtx, out)
     }
 
     /** آخر خطوة: الإطار المطبوع أو حدود الجدول يمين وشمال يبقوا رأسيين بالظبط */
@@ -668,8 +707,8 @@ object Processor {
         val pm = Imgproc.getPerspectiveTransform(src, dst)
         Imgproc.warpPerspective(gray, out, pm, Size(w0.toDouble(), h0.toDouble()),
             Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
-        trackPersp(pm, w0, h0); pm.release()
-        return out
+        val res = geoPersp(pm, out); pm.release()
+        return res
     }
 
     /** الورقة لو منحنية (مش مفرودة على سطح ناشف): نفرد حدود الإطار المنحنية سطر بسطر */
@@ -747,9 +786,9 @@ object Processor {
         val mapY = Mat(h0, w0, CvType.CV_32F); mapY.put(0, 0, my)
         val out = Mat()
         Imgproc.remap(gray, out, mapX, mapY, Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
-        trackRemap(mapX, mapY)
+        val res = geoRemap(mapX, mapY, out)
         mapX.release(); mapY.release()
-        return out
+        return res
     }
 
     /** خطوط رأسية مطبوعة طويلة (إطار/جدول)؟ لو موجودة نعتمد عليها بدل حروف السطور */
@@ -798,38 +837,267 @@ object Processor {
         val mapY = Mat(h0, w0, CvType.CV_32F); mapY.put(0, 0, my)
         val out = Mat()
         Imgproc.remap(gray, out, mapX, mapY, Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
-        trackRemap(mapX, mapY)
+        val res = geoRemap(mapX, mapY, out)
         mapX.release(); mapY.release()
+        return res
+    }
+
+    // ---------- نسخة 23: كل خطوات تعديل الميل بتتعمل على نسخة صغيرة من الصفحة ----------
+    // وكل خطوة بتتسجل في "خريطة" (كل نقطة في الناتج جاية منين في الصفحة الأصلية)،
+    // وفي الآخر الصفحة بحجمها الكامل بتتعدل مرة واحدة بس بالخريطة دي. أسرع بكتير، ومن غير تشويش من التعديل المتكرر.
+    private class Geo(val base: Mat, var mx: Mat, var my: Mat, var valid: Mat, val sx: Double, val sy: Double, val pl: Int)
+    private val geoTL = ThreadLocal<Geo?>()
+    private const val OUTSIDE = -100000.0
+
+    private fun geoOn(img: Mat): Geo? {
+        val g = geoTL.get() ?: return null
+        return if (img.cols() == g.mx.cols() && img.rows() == g.mx.rows()) g else null
+    }
+
+    /** بعد ما الخريطة اتحركت: النقط اللي جنب حرف الصورة متلخبطة (نص جوه ونص بره) فبتتعلم إنها بره */
+    private fun geoAfter(g: Geo, out: Mat): Mat {
+        val bad = Mat(); Imgproc.erode(g.valid, bad, Mat.ones(3, 3, CvType.CV_8U))
+        Core.bitwise_not(bad, bad)
+        g.mx.setTo(Scalar(OUTSIDE), bad); g.my.setTo(Scalar(OUTSIDE), bad); g.valid.setTo(Scalar(0.0), bad)
+        bad.release()
+        // الصورة الصغيرة بتتعمل من جديد من الأصل بالخريطة (تعديل واحد بس، فمفيش تشويش بيتراكم)
+        val xl = Mat(); val yl = Mat()
+        g.mx.convertTo(xl, CvType.CV_32F, g.sx, 0.5 * g.sx - 0.5 + g.pl)
+        g.my.convertTo(yl, CvType.CV_32F, g.sy, 0.5 * g.sy - 0.5 + g.pl)
+        val r = Mat()
+        Imgproc.remap(g.base, r, xl, yl, Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        xl.release(); yl.release(); out.release()
+        return r
+    }
+
+    private fun geoPersp(m: Mat, out: Mat): Mat {
+        val g = geoOn(out) ?: return out
+        val sz = g.mx.size()
+        val a = Mat(); Imgproc.warpPerspective(g.mx, a, m, sz, Imgproc.INTER_LINEAR, Core.BORDER_CONSTANT, Scalar(OUTSIDE))
+        val b = Mat(); Imgproc.warpPerspective(g.my, b, m, sz, Imgproc.INTER_LINEAR, Core.BORDER_CONSTANT, Scalar(OUTSIDE))
+        val v = Mat(); Imgproc.warpPerspective(g.valid, v, m, sz, Imgproc.INTER_NEAREST, Core.BORDER_CONSTANT, Scalar(0.0))
+        g.mx.release(); g.my.release(); g.valid.release(); g.mx = a; g.my = b; g.valid = v
+        return geoAfter(g, out)
+    }
+
+    private fun geoAffine(m: Mat, out: Mat): Mat {
+        val g = geoOn(out)
+        if (g == null) { m.release(); return out }
+        val sz = g.mx.size()
+        val a = Mat(); Imgproc.warpAffine(g.mx, a, m, sz, Imgproc.INTER_LINEAR, Core.BORDER_CONSTANT, Scalar(OUTSIDE))
+        val b = Mat(); Imgproc.warpAffine(g.my, b, m, sz, Imgproc.INTER_LINEAR, Core.BORDER_CONSTANT, Scalar(OUTSIDE))
+        val v = Mat(); Imgproc.warpAffine(g.valid, v, m, sz, Imgproc.INTER_NEAREST, Core.BORDER_CONSTANT, Scalar(0.0))
+        m.release()
+        g.mx.release(); g.my.release(); g.valid.release(); g.mx = a; g.my = b; g.valid = v
+        return geoAfter(g, out)
+    }
+
+    private fun geoRemap(mapX: Mat, mapY: Mat, out: Mat): Mat {
+        val g = geoOn(out) ?: return out
+        val a = Mat(); Imgproc.remap(g.mx, a, mapX, mapY, Imgproc.INTER_LINEAR, Core.BORDER_CONSTANT, Scalar(OUTSIDE))
+        val b = Mat(); Imgproc.remap(g.my, b, mapX, mapY, Imgproc.INTER_LINEAR, Core.BORDER_CONSTANT, Scalar(OUTSIDE))
+        val v = Mat(); Imgproc.remap(g.valid, v, mapX, mapY, Imgproc.INTER_NEAREST, Core.BORDER_CONSTANT, Scalar(0.0))
+        g.mx.release(); g.my.release(); g.valid.release(); g.mx = a; g.my = b; g.valid = v
+        return geoAfter(g, out)
+    }
+
+    /**
+     * تعديل الصفحة كلها: هامش أبيض 25% عشان التعديل مايزقّش حاجة برّا، الخطوات على نسخة عرضها ~1000،
+     * وفي الآخر تعديل واحد بالحجم الكامل والقص على الورقة نفسها (أي حاجة برّاها بتبيض).
+     */
+    private fun straightenPage(page: Mat): Mat {
+        val w = page.cols(); val h = page.rows()
+        val p = (0.25 * w).toInt()
+        val s0 = 1000.0 / (w + 2 * p)
+        val gl = Mat(); Imgproc.resize(page, gl, Size(maxOf(1.0, Math.round(w * s0).toDouble()), maxOf(1.0, Math.round(h * s0).toDouble())), 0.0, 0.0, Imgproc.INTER_AREA)
+        val sx = gl.cols().toDouble() / w; val sy = gl.rows().toDouble() / h
+        val pl = Math.round(p * sx).toInt()
+        val base = Mat(); Core.copyMakeBorder(gl, base, pl, pl, pl, pl, Core.BORDER_CONSTANT, Scalar(255.0)); gl.release()
+        val lw = base.cols(); val lh = base.rows()
+        val ax = FloatArray(lw * lh); val ay = FloatArray(lw * lh)
+        for (y in 0 until lh) for (x in 0 until lw) {
+            ax[y * lw + x] = ((x - pl + 0.5) / sx - 0.5).toFloat(); ay[y * lw + x] = ((y - pl + 0.5) / sy - 0.5).toFloat()
+        }
+        val mx0 = Mat(lh, lw, CvType.CV_32F); mx0.put(0, 0, ax)
+        val my0 = Mat(lh, lw, CvType.CV_32F); my0.put(0, 0, ay)
+        val geo = Geo(base, mx0, my0, Mat(lh, lw, CvType.CV_8U, Scalar(255.0)), sx, sy, pl)
+        geoTL.set(geo)
+        try {
+            val l = fullStraighten(base.clone())
+            val d = dewarp(l); if (d !== l) l.release(); d.release()
+        } finally { geoTL.set(null) }
+        base.release()
+        // مكان الورقة في الناتج (أكبر حتة متصلة)
+        val inX = Mat(); Core.inRange(geo.mx, Scalar(-0.5), Scalar(w - 0.5), inX)
+        val inY = Mat(); Core.inRange(geo.my, Scalar(-0.5), Scalar(h - 0.5), inY)
+        val pg = Mat(); Core.bitwise_and(inX, inY, pg); Core.bitwise_and(pg, geo.valid, pg)
+        inX.release(); inY.release()
+        val lab = Mat(); val st = Mat(); val cen = Mat()
+        val n = Imgproc.connectedComponentsWithStats(pg, lab, st, cen, 4, CvType.CV_32S)
+        var r = Rect(0, 0, lw, lh)
+        if (n > 1) {
+            var best = 1; var ba = -1.0
+            for (k in 1 until n) { val a = st.get(k, Imgproc.CC_STAT_AREA)[0]; if (a > ba) { ba = a; best = k } }
+            r = Rect(st.get(best, 0)[0].toInt(), st.get(best, 1)[0].toInt(), st.get(best, 2)[0].toInt(), st.get(best, 3)[0].toInt())
+        }
+        lab.release(); st.release(); cen.release(); pg.release()
+        val wo = maxOf(1, Math.round(r.width / sx).toInt()); val ho = maxOf(1, Math.round(r.height / sy).toInt())
+        val fx = Mat(); Imgproc.resize(geo.mx.submat(r), fx, Size(wo.toDouble(), ho.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
+        val fy = Mat(); Imgproc.resize(geo.my.submat(r), fy, Size(wo.toDouble(), ho.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
+        geo.mx.release(); geo.my.release(); geo.valid.release()
+        val out = Mat()
+        Imgproc.remap(page, out, fx, fy, Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        val ix = Mat(); Core.inRange(fx, Scalar(-0.5), Scalar(w - 0.5), ix)
+        val iy = Mat(); Core.inRange(fy, Scalar(-0.5), Scalar(h - 0.5), iy)
+        Core.bitwise_and(ix, iy, ix); Core.bitwise_not(ix, ix)
+        out.setTo(Scalar(255.0), ix)
+        ix.release(); iy.release(); fx.release(); fy.release()
         return out
     }
 
-    // ---------- نسخة 22: متابعة حدود الورقة نفسها خلال كل خطوات التعديل ----------
-    // كل مطّ/لف بيتعمل على الصفحة بيتعمل كمان على "قناع" الورقة، فنعرف في الآخر فين الورقة بالظبط
-    // ونقص عليها ونبيّض أي حاجة جت من برّاها (ورق تحت/خلفية)
-    private val trackTL = ThreadLocal<Mat?>()
+    // ---------- نسخة 23: تعديل السطور المتعرجة (ورق مطوي/متني أو متصور بزاوية) ----------
+    private class TLine(val c: DoubleArray, val a: Double, val b: Double)   // y = c0 + c1 x + c2 x²
 
-    private fun trackPersp(m: Mat, w: Int, h: Int) {
-        val t = trackTL.get() ?: return
-        if (t.cols() != w || t.rows() != h) return
-        val o = Mat()
-        Imgproc.warpPerspective(t, o, m, Size(w.toDouble(), h.toDouble()), Imgproc.INTER_NEAREST, Core.BORDER_CONSTANT, Scalar(0.0))
-        t.release(); trackTL.set(o)
+    private fun polyAt(c: DoubleArray, x: Double) = c[0] + c[1] * x + c[2] * x * x
+
+    private fun polyFit(xs: DoubleArray, ys: DoubleArray, deg: Int): DoubleArray {
+        val n = deg + 1
+        val m = Array(n) { DoubleArray(n) }; val r = DoubleArray(n)
+        val x0 = xs.average()
+        for (i in xs.indices) {
+            val pw = DoubleArray(n); var v = 1.0
+            for (k in 0 until n) { pw[k] = v; v *= (xs[i] - x0) }
+            for (a in 0 until n) { r[a] += pw[a] * ys[i]; for (b in 0 until n) m[a][b] += pw[a] * pw[b] }
+        }
+        val A = Mat(n, n, CvType.CV_64F); val B = Mat(n, 1, CvType.CV_64F); val X = Mat()
+        for (a in 0 until n) { B.put(a, 0, r[a]); for (b in 0 until n) A.put(a, b, m[a][b]) }
+        Core.solve(A, B, X, Core.DECOMP_SVD)
+        val k = DoubleArray(3); for (a in 0 until n) k[a] = X.get(a, 0)[0]
+        A.release(); B.release(); X.release()
+        // من (x-x0) لـ x
+        return doubleArrayOf(k[0] - k[1] * x0 + k[2] * x0 * x0, k[1] - 2 * k[2] * x0, k[2])
     }
 
-    private fun trackAffine(m: Mat, w: Int, h: Int) {
-        val t = trackTL.get()
-        if (t == null || t.cols() != w || t.rows() != h) { m.release(); return }
-        val o = Mat()
-        Imgproc.warpAffine(t, o, m, Size(w.toDouble(), h.toDouble()), Imgproc.INTER_NEAREST, Core.BORDER_CONSTANT, Scalar(0.0))
-        m.release(); t.release(); trackTL.set(o)
+    /** سطور الكلام: كل سطر منحنى ناعم y(x) على نسخة عرضها 1000 */
+    private fun textLines(gray: Mat): Triple<List<TLine>, Double, Size> {
+        val s = 1000.0 / gray.cols()
+        val g = Mat(); Imgproc.resize(gray, g, Size(), s, s, Imgproc.INTER_AREA)
+        val w = g.cols(); val h = g.rows()
+        val ink = Mat()
+        Imgproc.adaptiveThreshold(g, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
+        g.release()
+        val k = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(25.0, 1.0))
+        Imgproc.morphologyEx(ink, ink, Imgproc.MORPH_CLOSE, k)
+        Imgproc.morphologyEx(ink, ink, Imgproc.MORPH_OPEN, k)
+        val lab = Mat(); val st = Mat(); val cen = Mat()
+        val n = Imgproc.connectedComponentsWithStats(ink, lab, st, cen, 8, CvType.CV_32S)
+        ink.release(); cen.release()
+        val L = IntArray(w * h); lab.get(0, 0, L); lab.release()
+        val S = IntArray(n * 5); st.get(0, 0, S); st.release()
+        val out = ArrayList<TLine>()
+        for (i in 1 until n) {
+            val x = S[i * 5]; val y = S[i * 5 + 1]; val cw = S[i * 5 + 2]; val ch = S[i * 5 + 3]; val a = S[i * 5 + 4]
+            if (cw < 0.12 * w || ch > 0.06 * h || ch < 4) continue
+            if (y < 0.02 * h || y + ch > 0.98 * h || x <= 1 || x + cw >= w - 1) continue
+            if (a < 0.35 * cw * ch) continue
+            val xs = ArrayList<Double>(); val ys = ArrayList<Double>()
+            var cx = 0
+            while (cx < cw - 4) {
+                var top = -1; var bot = -1
+                for (yy in 0 until ch) {
+                    var hit = false
+                    val row = (y + yy) * w
+                    for (xx in x + cx until minOf(x + cx + 8, x + cw)) if (L[row + xx] == i) { hit = true; break }
+                    if (hit) { if (top < 0) top = yy; bot = yy }
+                }
+                if (top >= 0 && bot - top + 1 >= 1 && countRows(L, w, x + cx, minOf(x + cx + 8, x + cw), y, ch, i) >= 3) {
+                    xs.add(x + cx + 4.0); ys.add(y + (top + bot) / 2.0)
+                }
+                cx += 8
+            }
+            if (xs.size < 6) continue
+            val xa = xs.toDoubleArray(); val ya = ys.toDoubleArray()
+            val c = polyFit(xa, ya, if (cw > 0.35 * w) 2 else 1)
+            val res = DoubleArray(xa.size) { abs(polyAt(c, xa[it]) - ya[it]) }
+            if (percentile(res, 0.5) > 2.5) continue
+            out.add(TLine(c, xa.first(), xa.last()))
+        }
+        return Triple(out, s, Size(w.toDouble(), h.toDouble()))
     }
 
-    private fun trackRemap(mx: Mat, my: Mat) {
-        val t = trackTL.get() ?: return
-        if (t.cols() != mx.cols() || t.rows() != mx.rows()) return
-        val o = Mat()
-        Imgproc.remap(t, o, mx, my, Imgproc.INTER_NEAREST, Core.BORDER_CONSTANT, Scalar(0.0))
-        t.release(); trackTL.set(o)
+    private fun countRows(L: IntArray, w: Int, x0: Int, x1: Int, y: Int, ch: Int, i: Int): Int {
+        var c = 0
+        for (yy in 0 until ch) { val row = (y + yy) * w; for (xx in x0 until x1) if (L[row + xx] == i) { c++; break } }
+        return c
+    }
+
+    private fun straightness(gray: Mat): Double {
+        val (L, _, _) = textLines(gray)
+        if (L.isEmpty()) return 0.0
+        return L.map { ln ->
+            val ys = DoubleArray(20) { polyAt(ln.c, ln.a + (ln.b - ln.a) * it / 19.0) }
+            val m = ys.average(); ys.sumOf { abs(it - m) } / ys.size
+        }.average()
+    }
+
+    /** كل سطر بيتفرد أفقي: لكل عمود بنعرف كل سطر نازل/طالع قد إيه، وبنكمّل بين السطور */
+    fun dewarp(gray: Mat): Mat {
+        val (L, s, sz) = textLines(gray)
+        if (L.size < 8) return gray
+        val w = sz.width; val h = sz.height
+        val nb = 24; val ny = 40; val bw = w / nb
+        val grid = Array(ny) { DoubleArray(nb) { Double.NaN } }
+        val yc = DoubleArray(ny) { (it + 0.5) * h / ny }
+        for (k in 0 until nb) {
+            val xc = (k + 0.5) * bw
+            val pts = ArrayList<DoubleArray>()
+            for (ln in L) {
+                if (xc < ln.a - 0.04 * w || xc > ln.b + 0.04 * w) continue
+                val t = (0 until 50).sumOf { polyAt(ln.c, ln.a + (ln.b - ln.a) * it / 49.0) } / 50
+                val xe = xc.coerceIn(ln.a, ln.b)
+                pts.add(doubleArrayOf(t, polyAt(ln.c, xe) - t))
+            }
+            if (pts.size < 3) continue
+            pts.sortBy { it[0] }
+            val t = DoubleArray(pts.size) { pts[it][0] }
+            var d = DoubleArray(pts.size) { pts[it][1] }
+            if (d.size >= 5) { val d0 = d; d = DoubleArray(d0.size) { i -> val a = d0.copyOfRange(maxOf(0, i - 1), minOf(d0.size, i + 2)); a.sort(); a[a.size / 2] } }
+            for (r in 0 until ny) grid[r][k] = interp(yc[r], t, d)
+        }
+        val ok = (0 until nb).filter { !grid[0][it].isNaN() }
+        if (ok.size < nb * 0.4) return gray
+        for (r in 0 until ny) {
+            val xs = ok.map { it.toDouble() }.toDoubleArray(); val vs = ok.map { grid[r][it] }.toDoubleArray()
+            for (k in 0 until nb) grid[r][k] = interp(k.toDouble(), xs, vs)
+        }
+        val gm = Mat(ny, nb, CvType.CV_32F)
+        for (r in 0 until ny) for (k in 0 until nb) gm.put(r, k, grid[r][k])
+        Imgproc.GaussianBlur(gm, gm, Size(0.0, 0.0), 1.0)
+        val mm = Core.minMaxLoc(gm)
+        if (maxOf(abs(mm.minVal), abs(mm.maxVal)) > 0.05 * h) { gm.release(); return gray }
+        val w0 = gray.cols(); val h0 = gray.rows()
+        val dm = Mat(); Imgproc.resize(gm, dm, Size(w0.toDouble(), h0.toDouble()), 0.0, 0.0, Imgproc.INTER_CUBIC); gm.release()
+        val dv = FloatArray(w0 * h0); dm.get(0, 0, dv); dm.release()
+        val mx = FloatArray(w0 * h0); val my = FloatArray(w0 * h0)
+        for (y in 0 until h0) for (x in 0 until w0) { val i = y * w0 + x; mx[i] = x.toFloat(); my[i] = y + (dv[i] / s).toFloat() }
+        val mapX = Mat(h0, w0, CvType.CV_32F); mapX.put(0, 0, mx)
+        val mapY = Mat(h0, w0, CvType.CV_32F); mapY.put(0, 0, my)
+        val out = Mat()
+        Imgproc.remap(gray, out, mapX, mapY, Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        // ناخده بس لو السطور فعلًا بقت أعدل بشكل واضح
+        val before = straightness(gray); val after = straightness(out)
+        if (after > 0.75 * before) { out.release(); mapX.release(); mapY.release(); return gray }
+        val res = geoRemap(mapX, mapY, out)
+        mapX.release(); mapY.release()
+        return res
+    }
+
+    private fun interp(x: Double, xs: DoubleArray, ys: DoubleArray): Double {
+        if (x <= xs[0]) return ys[0]
+        if (x >= xs[xs.size - 1]) return ys[ys.size - 1]
+        var i = 1; while (xs[i] < x) i++
+        val f = (x - xs[i - 1]) / (xs[i] - xs[i - 1]).coerceAtLeast(1e-9)
+        return ys[i - 1] + f * (ys[i] - ys[i - 1])
     }
 
     // ---------- نسخة 22: لو الأركان جت جوه الورقة وقصّت كلام أو خط الإطار، نوسّع الناحية دي بس ----------
@@ -903,6 +1171,44 @@ object Processor {
         return o
     }
 
+    /** نسبة الحتة اللي هتدخل بالتوسيع اللي لونها زي حرف الصفحة من جوه */
+    private fun paperFrac(rgba: Mat, qOld: Array<Point>, qNew: Array<Point>): Double {
+        val s = 600.0 / max(rgba.cols(), rgba.rows())
+        val sm = Mat(); Imgproc.resize(rgba, sm, Size(), s, s, Imgproc.INTER_AREA)
+        Imgproc.GaussianBlur(sm, sm, Size(0.0, 0.0), 1.5)
+        val rgb = Mat(); Imgproc.cvtColor(sm, rgb, Imgproc.COLOR_RGBA2RGB); sm.release()
+        val lab = Mat(); Imgproc.cvtColor(rgb, lab, Imgproc.COLOR_RGB2Lab); rgb.release()
+        val w = lab.cols(); val h = lab.rows()
+        fun poly(q: Array<Point>): Mat {
+            val m = Mat.zeros(h, w, CvType.CV_8U)
+            Imgproc.fillPoly(m, listOf(MatOfPoint(*q.map { Point(Math.floor(it.x * w), Math.floor(it.y * h)) }.toTypedArray())), Scalar(255.0))
+            return m
+        }
+        val mo = poly(qOld); val mn = poly(qNew)
+        val strip = Mat(); Core.subtract(mn, mo, strip)
+        val ns = Core.countNonZero(strip)
+        if (ns < 20) { mo.release(); mn.release(); strip.release(); lab.release(); return 1.0 }
+        val er = Mat(); Imgproc.erode(mo, er, Mat.ones(9, 9, CvType.CV_8U))
+        val near = Mat(); Imgproc.dilate(strip, near, Mat.ones(11, 11, CvType.CV_8U))
+        val band = Mat(); Core.subtract(mo, er, band); Core.bitwise_and(band, near, band)
+        er.release(); near.release(); mo.release(); mn.release()
+        val L = ByteArray(w * h * 3); lab.get(0, 0, L); lab.release()
+        val B = ByteArray(w * h); band.get(0, 0, B); band.release()
+        val Sx = ByteArray(w * h); strip.get(0, 0, Sx); strip.release()
+        val ch = Array(3) { ArrayList<Int>() }
+        for (i in 0 until w * h) if (B[i].toInt() != 0) for (c in 0..2) ch[c].add(L[i * 3 + c].toInt() and 255)
+        if (ch[0].size < 10) return 1.0
+        val ref = DoubleArray(3) { c -> val a = ch[c].sorted(); if (a.size % 2 == 1) a[a.size / 2].toDouble() else (a[a.size / 2 - 1] + a[a.size / 2]) / 2.0 }
+        var tot = 0; var ok = 0
+        for (i in 0 until w * h) if (Sx[i].toInt() != 0) {
+            tot++
+            var d2 = 0.0
+            for (c in 0..2) { val d = (L[i * 3 + c].toInt() and 255) - ref[c]; d2 += d * d }
+            if (d2 < 22.0 * 22.0) ok++
+        }
+        return if (tot == 0) 1.0 else ok.toDouble() / tot
+    }
+
     /** يكبّر الأركان لحد ما مايبقاش فيه كلام مقصوص على أي حرف (5 مرات بالكتير) */
     private fun fitToPrint(rgba: Mat, q0: Array<Point>): Array<Point> {
         var q = q0
@@ -910,18 +1216,26 @@ object Processor {
         val sc = minOf(1.0, 1400.0 / max(rgba.cols(), rgba.rows()))
         val small = Mat(); Imgproc.resize(rgba, small, Size(), sc, sc, Imgproc.INTER_AREA)
         val W = small.cols().toDouble(); val H = small.rows().toDouble()
+        // نسخة 23: الفحص على الرمادي (لون واحد بدل 4، أسرع)
+        val smallG = Mat(); Imgproc.cvtColor(small, smallG, Imgproc.COLOR_RGBA2GRAY)
         try {
             for (i in 0 until 5) {
-                val wp = warp(small, Array(4) { Point(q[it].x * W, q[it].y * H) })
+                val wp = warp(smallG, Array(4) { Point(q[it].x * W, q[it].y * H) })
                 val g = enhance(wp, 1000); wp.release()
                 val cs = cutSides(g); g.release()
                 val bad = cs.filter { it.value.size >= 3 }
                 if (bad.isEmpty()) break
-                for ((sd, ts) in bad) q = grow(q, sd, ts)
+                var grew = false
+                for ((sd, ts) in bad) {
+                    val qn = grow(q, sd, ts)
+                    // نوسّع بس لو اللي هيدخل شبه ورق الصفحة نفسها (مش إيد ولا قماش ولا كيس)
+                    if (paperFrac(small, q, qn) >= 0.5) { q = qn; grew = true }
+                }
+                if (!grew) break
             }
         } catch (e: Throwable) {
             return q0
-        } finally { small.release() }
+        } finally { small.release(); smallG.release() }
         return q
     }
 
@@ -1012,35 +1326,16 @@ object Processor {
         // نسخة 22: مفيش توسيع ثابت للأركان (كان بيدخّل الورق اللي تحت)؛ بنوسّع بس الناحية اللي قاصّة كلام
         if (manual == null && !isFullFrame(q)) q = fitToPrint(rgba, q)
         val qa = Array(4) { Point(q[it].x * bw, q[it].y * bh) }
-        val warped = warp(rgba, qa); rgba.release()
+        // نسخة 23: الصورة بتتحول رمادي الأول وبعدين تتمط (لون واحد بدل 4، أسرع وأخف على الذاكرة)
+        val gray0 = Mat(); Imgproc.cvtColor(rgba, gray0, Imgproc.COLOR_RGBA2GRAY); rgba.release()
+        val warped = warp(gray0, qa); gray0.release()
         val enh = enhance(warped); warped.release()
         var g = trim(enh, 0.006); enh.release()
         val deg = rotation ?: autoRotateDeg(g)
         val rot = rotateBy(g, deg); if (rot !== g) g.release(); g = rot
         val cl = edgeClean(g, 0.03); if (cl !== g) g.release(); g = cl
-        // هامش أبيض واسع عشان التعديل مايزقّش حاجة برّا الصورة، وقناع للورقة بيتحرك معاها
-        val p = (0.25 * g.cols()).toInt()
-        val padded = Mat(); Core.copyMakeBorder(g, padded, p, p, p, p, Core.BORDER_CONSTANT, Scalar(255.0))
-        val m0 = Mat.zeros(padded.rows(), padded.cols(), CvType.CV_8U)
-        m0.submat(p, p + g.rows(), p, p + g.cols()).setTo(Scalar(255.0))
-        g.release()
-        trackTL.set(m0)
-        var mask: Mat? = null
-        try {
-            g = fullStraighten(padded)          // تعديل ميل الكلام والإطار
-        } finally {
-            mask = trackTL.get() ?: m0; trackTL.set(null)
-        }
-
-        // القص على الورقة نفسها بالظبط، وأي حاجة برّاها تبقى بيضا
-        val bin = Mat(); Imgproc.threshold(mask!!, bin, 127.0, 255.0, Imgproc.THRESH_BINARY); mask!!.release()
-        val r = Imgproc.boundingRect(bin)
-        if (r.width > 10 && r.height > 10) {
-            val notPage = Mat(); Core.bitwise_not(bin, notPage)
-            g.setTo(Scalar(255.0), notPage); notPage.release()
-            val c = g.submat(r).clone(); g.release(); g = c
-        }
-        bin.release()
+        // نسخة 23: تعديل الميل والسطور على نسخة صغيرة، وتعديل واحد بالحجم الكامل، والقص على الورقة نفسها
+        val sp = straightenPage(g); g.release(); g = sp
         val ec = edgeClean(g, 0.02); if (ec !== g) g.release(); g = ec
         val tmp = File(outFile.path + ".tmp.jpg")
         Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 78, Imgcodecs.IMWRITE_JPEG_OPTIMIZE, 1))

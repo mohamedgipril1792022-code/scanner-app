@@ -385,8 +385,12 @@ class MainActivity : AppCompatActivity() {
             val st = PageStore.state(id)
             h.busy.visibility = if (st == PageStore.PROCESSING) View.VISIBLE else View.GONE
             h.label.text = Ui.ar("${pos + 1}") + if (st == PageStore.ERROR) " ⚠" else ""
-            val f = if (st == PageStore.DONE && PageStore.scan(id).exists()) PageStore.scan(id) else PageStore.orig(id)
-            h.img.alpha = if (st == PageStore.PROCESSING) 0.35f else 1f
+            val prev = PageStore.preview(id)
+            val f = if (st == PageStore.DONE && PageStore.scan(id).exists()) PageStore.scan(id)
+                else if (st == PageStore.PROCESSING && prev.exists()) prev else PageStore.orig(id)
+            // نسخة 24: أول ما الصفحة تتقص وتتبيض بتبان كاملة، والدايرة بتفضل لحد ما التعديل الأخير يخلص
+            h.img.alpha = if (st == PageStore.PROCESSING && f == PageStore.orig(id)) 0.35f else 1f
+            (h.busy.layoutParams as FrameLayout.LayoutParams).gravity = if (f == prev) Gravity.TOP or Gravity.END else Gravity.CENTER
             h.img.setImageBitmap(if (f == PageStore.orig(id)) try { Processor.loadOriented(f, 300) } catch (e: Exception) { null } else thumb(f))
             h.box.setOnClickListener {
                 startActivity(Intent(this@MainActivity, EditActivity::class.java).putExtra("id", id))

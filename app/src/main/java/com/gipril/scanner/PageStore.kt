@@ -9,8 +9,12 @@ import org.opencv.core.Core
 import org.opencv.core.Mat
 import org.opencv.core.MatOfInt
 import org.opencv.core.Point
+import org.opencv.core.Size
+import org.opencv.imgproc.Imgproc
 import org.opencv.imgcodecs.Imgcodecs
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 
 /** الصفحات الحالية + طابور المعالجة في الخلفية */
@@ -20,11 +24,19 @@ object PageStore {
     lateinit var dir: File
     private lateinit var appCtx: Context
     val pages = ArrayList<Long>()
-    private val state = HashMap<Long, Int>()
-    private val version = HashMap<Long, Int>()
+    private val state = ConcurrentHashMap<Long, Int>()
+    private val version = ConcurrentHashMap<Long, Int>()
+    /** نسخة 24: رقم لكل طلب معالجة، عشان نتيجة قديمة ماتكتبش فوق نتيجة أحدث */
+    private val gen = ConcurrentHashMap<Long, Int>()
     private val listeners = ArrayList<() -> Unit>()
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
+    /** نسخة 24: صفحتين في نفس الوقت على الموبايلات اللي فيها أنوية وذاكرة كفاية */
+    private val workers = run {
+        val cores = Runtime.getRuntime().availableProcessors()
+        val mb = Runtime.getRuntime().maxMemory() / (1024 * 1024)
+        Executors.newFixedThreadPool(if (cores >= 6 && mb >= 384) 2 else 1)
+    }
+    private val loaded = CountDownLatch(1)
     private var ready = false
 
     fun init(ctx: Context) {
@@ -33,11 +45,16 @@ object PageStore {
         dir = File(appCtx.filesDir, "pages").apply { mkdirs() }
         Archive.init(appCtx)
         migrateOldScans()
-        worker.execute {
-            OpenCVLoader.initLocal()
-            Processor.net = CornerNet(appCtx)
-            Processor.seg = Segmenter(appCtx)
-        }
+        // بقايا معالجة اتقطعت (البرنامج اتقفل في النص)
+        dir.listFiles { f -> f.name.contains("_scan.g") || f.name.contains("_prev") || f.name.endsWith(".tmp.jpg") }?.forEach { it.delete() }
+        Thread {
+            try {
+                OpenCVLoader.initLocal()
+                Processor.net = CornerNet(appCtx)
+                Processor.seg = Segmenter(appCtx)
+            } catch (e: Throwable) { Log.e("scanner", "init", e) }
+            loaded.countDown()
+        }.start()
         dir.listFiles { f -> f.name.endsWith("_orig.jpg") && (f.length() > 0 || !f.delete()) }?.map { it.name.substringBefore("_").toLong() }
             ?.sortedWith(compareBy({ savedOrder().indexOf(it).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it }))?.forEach { id ->
                 pages.add(id)
@@ -105,6 +122,8 @@ object PageStore {
 
     fun orig(id: Long) = File(dir, "${id}_orig.jpg")
     fun scan(id: Long) = File(dir, "${id}_scan.jpg")
+    /** صورة سريعة للصفحة وهي لسه بتتعالج */
+    fun preview(id: Long) = File(dir, "${id}_prev.jpg")
     private fun quadFile(id: Long) = File(dir, "${id}.quad")
     /** لفة الصفحة: «درجات,1» يعني المستخدم لفها بنفسه (التدوير التلقائي مايشتغلش عليها) */
     private fun rotFile(id: Long) = File(dir, "${id}.rot")
@@ -144,18 +163,31 @@ object PageStore {
     /** manual = أركان من المستخدم، null = تلقائي */
     fun enqueue(id: Long, manual: Array<Point>?) {
         state[id] = PROCESSING; notifyChange()
-        worker.execute {
+        val g = (gen[id] ?: 0) + 1; gen[id] = g
+        fun current() = gen[id] == g
+        workers.execute {
+            loaded.await()
+            if (!current()) return@execute
+            val out = File(dir, "${id}_scan.g$g.jpg")
             try {
                 if (!orig(id).exists()) return@execute
                 val lock = readRot(id)?.takeIf { it.second }?.first
-                val r = Processor.process(orig(id), scan(id), manual, lock)
-                quadFile(id).writeText(r.quad.joinToString(",") { "${it.x},${it.y}" })
-                writeRot(id, r.rotation, lock != null)
-                state[id] = DONE
+                val r = Processor.process(orig(id), out, manual, lock) { m -> if (current()) writePreview(id, m) }
+                synchronized(this) {
+                    if (!current()) { out.delete(); return@execute }
+                    val f = scan(id)
+                    if (!out.renameTo(f)) { f.delete(); out.renameTo(f) }
+                    quadFile(id).writeText(r.quad.joinToString(",") { "${it.x},${it.y}" })
+                    writeRot(id, r.rotation, lock != null)
+                    state[id] = DONE
+                }
             } catch (e: Throwable) {
                 Log.e("scanner", "process failed", e)
+                out.delete()
+                if (!current()) return@execute
                 state[id] = ERROR
             }
+            preview(id).delete()
             version[id] = (version[id] ?: 0) + 1
             notifyChange()
         }
@@ -195,9 +227,21 @@ object PageStore {
         }
     }
 
+    private fun writePreview(id: Long, g: Mat) {
+        val sc = 900.0 / maxOf(g.cols(), g.rows())
+        val s = Mat(); Imgproc.resize(g, s, Size(), sc, sc, Imgproc.INTER_AREA)
+        val tmp = File(dir, "${id}_prev.tmp.jpg")
+        Imgcodecs.imwrite(tmp.path, s, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 70))
+        s.release()
+        val f = preview(id)
+        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+        version[id] = (version[id] ?: 0) + 1
+        notifyChange()
+    }
+
     fun delete(id: Long) {
-        pages.remove(id); state.remove(id); saveOrder()
-        orig(id).delete(); scan(id).delete(); quadFile(id).delete(); rotFile(id).delete()
+        pages.remove(id); state.remove(id); gen[id] = (gen[id] ?: 0) + 1; saveOrder()
+        orig(id).delete(); scan(id).delete(); preview(id).delete(); quadFile(id).delete(); rotFile(id).delete()
         notifyChange()
     }
 

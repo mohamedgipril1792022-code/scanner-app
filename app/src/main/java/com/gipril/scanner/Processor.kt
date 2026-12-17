@@ -15,6 +15,7 @@ import kotlin.math.max
 import kotlin.math.sqrt
 import kotlin.math.sin
 import kotlin.math.cos
+import kotlin.math.min
 
 /**
  * خطوات المعالجة (نفس اللي اتجربت على صورك):
@@ -1171,6 +1172,80 @@ object Processor {
         return o
     }
 
+    // ---------- نسخة 24: القص على حرف الورقة اللي فوق بالظبط ----------
+    /**
+     * بعد التعديل (شمال ويمين بس): لو آخر خط برواز طويل مستقيم قريب من الحرف،
+     * وبرّاه بعد فاصل أبيض خطوط مايلة طويلة وكلام (برواز وكلام الورقة اللي تحت)، بنقص بعد البرواز بهامش صغير.
+     * لو مفيش فاصل أبيض (يعني اللي بره جزء من نفس الورقة) أو مفيش خطوط مايلة، مبنقصش.
+     */
+    fun trimEdges(gray: Mat): Mat {
+        val w0 = gray.cols(); val h0 = gray.rows(); val s = 1000.0 / max(w0, h0)
+        val g = Mat(); Imgproc.resize(gray, g, Size(), s, s, Imgproc.INTER_AREA)
+        val w = g.cols(); val h = g.rows()
+        val ink = Mat()
+        Imgproc.adaptiveThreshold(g, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
+        g.release()
+        val segs = Mat()
+        Imgproc.HoughLinesP(ink, segs, 1.0, Math.PI / 720, (0.2 * min(w, h)).toInt(), 0.3 * min(w, h), 0.02 * min(w, h))
+        val segs2 = Mat()   // خطوط أقصر عشان برواز الورقة اللي تحت بيبان متقطع
+        Imgproc.HoughLinesP(ink, segs2, 1.0, Math.PI / 360, (0.08 * min(w, h)).toInt(), 0.1 * min(w, h), 0.01 * min(w, h))
+        val I = ByteArray(w * h); ink.get(0, 0, I)
+        ink.release()
+        fun frac(x0: Int, x1: Int, y0: Int, y1: Int): Double {
+            val a = x0.coerceIn(0, w); val b = x1.coerceIn(0, w); val c = y0.coerceIn(0, h); val d = y1.coerceIn(0, h)
+            if (b <= a || d <= c) return 0.0
+            var n = 0
+            for (y in c until d) for (x in a until b) if (I[y * w + x].toInt() != 0) n++
+            return n.toDouble() / ((b - a) * (d - c))
+        }
+        val vs = ArrayList<DoubleArray>(); val hs = ArrayList<DoubleArray>()   // مكان، طول
+        val tv = ArrayList<DoubleArray>(); val th = ArrayList<DoubleArray>()   // خطوط مايلة: مكان، طول
+        for (i in 0 until segs.rows()) {
+            val l = segs.get(i, 0); val dx = l[2] - l[0]; val dy = l[3] - l[1]
+            val len = Math.hypot(dx, dy)
+            if (abs(dx) <= 0.03 * abs(dy)) vs.add(doubleArrayOf((l[0] + l[2]) / 2, abs(dy)))
+            else if (abs(dy) <= 0.03 * abs(dx)) hs.add(doubleArrayOf((l[1] + l[3]) / 2, abs(dx)))
+        }
+        segs.release()
+        for (i in 0 until segs2.rows()) {
+            val l = segs2.get(i, 0); val dx = l[2] - l[0]; val dy = l[3] - l[1]
+            val len = Math.hypot(dx, dy)
+            if (abs(dx) > 0.03 * abs(dy) && abs(dx) <= 0.45 * abs(dy)) tv.add(doubleArrayOf(min(l[0], l[2]), max(l[0], l[2]), len))
+        }
+        segs2.release()
+        // side: 0 شمال، 1 يمين، 2 فوق، 3 تحت → مكان القص الجديد أو null
+        // بنقص بس لما يبقى فيه خط برواز طويل مستقيم قريب من الحرف، وبره منه خط طويل مايل (برواز ورقة تحتها) وحبر
+        fun pick(side: Int): Int? {
+            val vert = side < 2; val outerLow = side == 0 || side == 2
+            val L = if (vert) w else h; val S = if (vert) h else w
+            val ls = if (vert) vs else hs
+            val tl = if (vert) tv else th
+            val cands = ls.map { it[0] }.distinct().filter { val d = if (outerLow) it else L - it; d > 0.01 * L && d < 0.22 * L }
+                .filter { c -> ls.filter { abs(it[0] - c) < 4 }.sumOf { it[1] } >= 0.6 * S }
+            if (cands.isEmpty()) return null
+            val pos = (if (outerLow) cands.minOrNull()!! else cands.maxOrNull()!!).toInt()
+            val tilted = tl.filter { if (outerLow) it[1] < pos - 3 else it[0] > pos + 3 }.sumOf { it[2] }
+            val m = max(3, (0.008 * L).toInt())
+            val out = if (vert) { if (outerLow) frac(0, pos - m, 0, h) else frac(pos + m, w, 0, h) }
+                      else { if (outerLow) frac(0, w, 0, pos - m) else frac(0, w, pos + m, h) }
+            // لازم يبقى فيه فاصل أبيض بين البرواز واللي بره (حرف الورقة)، وإلا يبقى اللي بره جزء من نفس الورقة
+            val band = max(4, (0.015 * L).toInt())
+            val near = if (vert) { if (outerLow) frac(pos - m - band, pos - m, 0, h) else frac(pos + m, pos + m + band, 0, h) }
+                       else { if (outerLow) frac(0, w, pos - m - band, pos - m) else frac(0, w, pos + m, pos + m + band) }
+            if (tilted >= 0.25 * S && out >= 0.02 && near <= 0.015) return if (outerLow) pos - m else pos + m
+            return null
+        }
+        val cut = IntArray(4) { -1 }
+        for (sd in 0 until 2) cut[sd] = pick(sd) ?: -1   // شمال ويمين بس: فوق وتحت بيبقى فيهم كلام من نفس الورقة
+        if (cut.all { it < 0 }) return gray
+        val x0 = if (cut[0] >= 0) (cut[0] / s).toInt() else 0
+        val x1 = if (cut[1] >= 0) (cut[1] / s).toInt() else w0
+        val y0 = if (cut[2] >= 0) (cut[2] / s).toInt() else 0
+        val y1 = if (cut[3] >= 0) (cut[3] / s).toInt() else h0
+        if (x1 - x0 < 0.6 * w0 || y1 - y0 < 0.6 * h0) return gray
+        return gray.submat(y0, y1, x0, x1).clone()
+    }
+
     /** نسبة الحتة اللي هتدخل بالتوسيع اللي لونها زي حرف الصفحة من جوه */
     private fun paperFrac(rgba: Mat, qOld: Array<Point>, qNew: Array<Point>): Double {
         val s = 600.0 / max(rgba.cols(), rgba.rows())
@@ -1289,13 +1364,13 @@ object Processor {
      * manual != null يعني المستخدم عدّل الأركان بنفسه.
      * rotation != null يعني المستخدم لف الصفحة بنفسه: نستخدم لفته ومنشغّلش التدوير التلقائي.
      */
-    fun process(orig: File, outFile: File, manual: Array<Point>?, rotation: Int? = null): Result {
+    fun process(orig: File, outFile: File, manual: Array<Point>?, rotation: Int? = null, preview: ((Mat) -> Unit)? = null): Result {
         return try {
-            processAt(orig, outFile, manual, rotation, maxSide())
+            processAt(orig, outFile, manual, rotation, maxSide(), preview)
         } catch (e: OutOfMemoryError) {
             // ذاكرة قليلة: نجرب تاني بدقة أقل بدل ما الصفحة تفضل فاشلة
             System.gc()
-            processAt(orig, outFile, manual, rotation, maxSide() / 2)
+            processAt(orig, outFile, manual, rotation, maxSide() / 2, preview)
         }
     }
 
@@ -1317,7 +1392,7 @@ object Processor {
      *    بيتعدل لمستطيل بالسطور وبالإطار المطبوع — رجعت الخطوة دي بعد ما شلناها في 17
      * 4) القص على الكلام بهامش واسع، ومبيقصش لو الكلام قليل
      */
-    private fun processAt(orig: File, outFile: File, manual: Array<Point>?, rotation: Int?, side: Int): Result {
+    private fun processAt(orig: File, outFile: File, manual: Array<Point>?, rotation: Int?, side: Int, preview: ((Mat) -> Unit)?): Result {
         val bmp = loadOriented(orig, side)
         var q = manual?.let { order(it.toList()) } ?: detect(bmp)
         val rgba = Mat(); Utils.bitmapToMat(bmp, rgba)
@@ -1334,11 +1409,20 @@ object Processor {
         val deg = rotation ?: autoRotateDeg(g)
         val rot = rotateBy(g, deg); if (rot !== g) g.release(); g = rot
         val cl = edgeClean(g, 0.03); if (cl !== g) g.release(); g = cl
+        // نسخة 24: الصفحة تبان للمستخدم من هنا وهي لسه بتتعدل في الخلفية
+        if (preview != null) try { preview(g) } catch (_: Throwable) {}
         // نسخة 23: تعديل الميل والسطور على نسخة صغيرة، وتعديل واحد بالحجم الكامل، والقص على الورقة نفسها
         val sp = straightenPage(g); g.release(); g = sp
+        val tr = trimEdges(g); if (tr !== g) { g.release(); g = tr }
         val ec = edgeClean(g, 0.02); if (ec !== g) g.release(); g = ec
+        // نسخة 24: في الآخر بس (عشان التعديل يفضل زي 23): الحروف الباهتة تغمق، وتوضيح خفيف، وجودة حفظ أعلى
+        val lut = Mat(1, 256, CvType.CV_8U)
+        lut.put(0, 0, ByteArray(256) { (255.0 * Math.pow(it / 255.0, 1.4) + 0.5).toInt().toByte() })
+        Core.LUT(g, lut, g); lut.release()
+        val bl = Mat(); Imgproc.GaussianBlur(g, bl, Size(0.0, 0.0), 1.0)
+        Core.addWeighted(g, 1.6, bl, -0.6, 0.0, g); bl.release()
         val tmp = File(outFile.path + ".tmp.jpg")
-        Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 78, Imgcodecs.IMWRITE_JPEG_OPTIMIZE, 1))
+        Imgcodecs.imwrite(tmp.path, g, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 85, Imgcodecs.IMWRITE_JPEG_OPTIMIZE, 1))
         g.release()
         if (!tmp.renameTo(outFile)) { outFile.delete(); tmp.renameTo(outFile) }
         return Result(q, deg)

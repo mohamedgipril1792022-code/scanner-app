@@ -4,6 +4,11 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- نسخة 25: التحسين يكمّل في الخلفية بإشعار صغير -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-feature android:name="android.hardware.camera" android:required="true" />
 
     <queries>
@@ -44,6 +49,10 @@
             android:theme="@style/AppTheme.Full" />
         <activity android:name=".EditActivity" android:screenOrientation="portrait" />
         <activity android:name=".ArchiveActivity" android:screenOrientation="portrait" />
+
+        <service android:name=".ProcessingService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

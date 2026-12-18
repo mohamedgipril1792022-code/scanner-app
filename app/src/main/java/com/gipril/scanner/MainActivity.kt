@@ -9,6 +9,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -326,14 +327,28 @@ class MainActivity : AppCompatActivity() {
         } else startCameraNow()
     }
 
+    /** نسخة 25: إذن الإشعارات (أندرويد 13 وأحدث) عشان إشعار «بيحسّن الصفحات» يبان. بنسأل مرة واحدة بس */
+    private fun askNotify(): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return false
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return false
+        val prefs = getSharedPreferences("perm", MODE_PRIVATE)
+        if (prefs.getBoolean("notify_asked", false)) return false
+        prefs.edit().putBoolean("notify_asked", true).apply()
+        return true
+    }
+
     private fun startCameraNow() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 1)
+            val ask = if (askNotify()) arrayOf(Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS) else arrayOf(Manifest.permission.CAMERA)
+            ActivityCompat.requestPermissions(this, ask, 1)
+        } else if (askNotify()) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
         } else startActivity(Intent(this, CameraActivity::class.java))
     }
 
     override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) {
         super.onRequestPermissionsResult(rc, p, r)
+        if (rc == 2) { startCameraNow(); return }   // الإشعارات اختيارية: الكاميرا تفتح في الحالتين
         if (r.isNotEmpty() && r[0] == PackageManager.PERMISSION_GRANTED) startCameraNow()
         else Toast.makeText(this, "البرنامج محتاج إذن الكاميرا", Toast.LENGTH_LONG).show()
     }

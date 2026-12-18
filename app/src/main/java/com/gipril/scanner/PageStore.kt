@@ -191,6 +191,8 @@ object PageStore {
             version[id] = (version[id] ?: 0) + 1
             notifyChange()
         }
+        // نسخة 25: التحسين يكمّل لو خرجت من البرنامج (إشعار صغير لحد ما يخلص)
+        ProcessingService.start(appCtx)
     }
 
     /** خيط لوحده للتدوير اليدوي عشان مايستناش ورا الصفحات اللي لسه بتتعالج */

@@ -31,7 +31,8 @@ object Processor {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(f.path, o)
         var sample = 1
-        while (max(o.outWidth, o.outHeight) / (sample * 2) >= maxSide) sample *= 2
+        // نسخة 25: نفك الصورة بنص حجمها لو ده قريب من المطلوب (فك الـJPEG بالتصغير أسرع بكتير)
+        while (max(o.outWidth, o.outHeight) / (sample * 2) >= 0.9 * maxSide) sample *= 2
         val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply {
             inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888
         })
@@ -50,6 +51,28 @@ object Processor {
             if (out !== bmp) bmp.recycle()
         }
         return out
+    }
+
+    /**
+     * نسخة 25: صورة حبر فيها الخطوط الطويلة بس (رأسي و/أو أفقي، لحد ميل معين) من غير الكلام،
+     * عشان البحث عن الخطوط (Hough) يبقى أسرع بكتير. الخطوط نفسها بتفضل زي ما هي.
+     */
+    private val lineK = 31
+    private fun lineInk(ink: Mat, vert: Boolean, horiz: Boolean, slope: Double, k: Int = lineK): Mat {
+        val out = Mat.zeros(ink.size(), ink.type())
+        val d = 2 * Math.ceil(slope * k / 2).toInt() + 1
+        for (v in booleanArrayOf(true, false)) {
+            if ((v && !vert) || (!v && !horiz)) continue
+            val a = Mat()
+            Imgproc.dilate(ink, a, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, if (v) Size(d.toDouble(), 1.0) else Size(1.0, d.toDouble())))
+            Imgproc.morphologyEx(a, a, Imgproc.MORPH_OPEN, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, if (v) Size(1.0, k.toDouble()) else Size(k.toDouble(), 1.0)))
+            Core.bitwise_and(a, ink, a); Core.bitwise_or(out, a, out); a.release()
+        }
+        return out
+    }
+    private fun houghP(ink: Mat, segs: Mat, theta: Double, thr: Int, minLen: Double, gap: Double, vert: Boolean, horiz: Boolean, slope: Double, k: Int = lineK) {
+        val li = lineInk(ink, vert, horiz, slope, k)
+        Imgproc.HoughLinesP(li, segs, 1.0, theta, thr, minLen, gap); li.release()
     }
 
     // ---------- اكتشاف الأركان (نِسَب 0..1) ----------
@@ -577,7 +600,7 @@ object Processor {
         Imgproc.adaptiveThreshold(g, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
         g.release()
         val segs = Mat()
-        Imgproc.HoughLinesP(ink, segs, 1.0, Math.PI / 720, (0.1 * wd).toInt(), 0.2 * wd, 0.03 * wd)
+        Imgproc.HoughLinesP(ink, segs, 1.0, Math.PI / 720, (0.1 * wd).toInt(), 0.2 * wd, 0.03 * wd)   // الإطار على الحبر كله: فلترة الخطوط هنا غيّرت النتيجة
         val px = ByteArray(wd * hd); ink.get(0, 0, px)
         fun on(x: Double, y: Double): Boolean {
             val xi = Math.round(x).toInt().coerceIn(0, wd - 1); val yi = Math.round(y).toInt().coerceIn(0, hd - 1)
@@ -638,7 +661,14 @@ object Processor {
         val tC = cands(hg, 0.0, 0.45 * hd, wd, true); val bC = cands(hg, 0.55 * hd, hd.toDouble(), wd, false)
         val lC = cands(vg, 0.0, 0.45 * wd, hd, true); val rC = cands(vg, 0.55 * wd, wd.toDouble(), hd, false)
         if (tC.isEmpty() || bC.isEmpty() || lC.isEmpty() || rC.isEmpty()) { ink.release(); return null }
-        var top = tC[0]; var bot = bC[0]; var lef = lC[0]; var rig = rC[0]
+        // نسخة 25: نفضّل خط فوق/تحت ليه ركن مع خط من الجنب (حرف ورقة تحت مالوش ركن).
+        // ولو مفيش، خط مايل أكتر من ٥ درجات تقريبًا من غير ركن مش إطار، فنسيب الطريقة التانية تشتغل
+        val top = tC.firstOrNull { maxOf(cornerS(it, lC[0], 1, 1), cornerS(it, rC[0], -1, 1)) >= 0.5 }
+            ?: tC.firstOrNull { abs(it[2]) <= 0.09 }
+        val bot = bC.firstOrNull { maxOf(cornerS(it, lC[0], 1, -1), cornerS(it, rC[0], -1, -1)) >= 0.5 }
+            ?: bC.firstOrNull { abs(it[2]) <= 0.09 }
+        if (top == null || bot == null) { ink.release(); return null }
+        var lef = lC[0]; var rig = rC[0]
         run search@{
             // الخط العرضي فوق وتحت زي ما هو؛ بنراجع بس خطوط اليمين والشمال
             if (corner(top, lef, 1, 1) && corner(top, rig, -1, 1) && corner(bot, rig, -1, -1) && corner(bot, lef, 1, -1)) return@search
@@ -682,7 +712,7 @@ object Processor {
         val ink = Mat()
         Imgproc.adaptiveThreshold(g, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
         val segs = Mat()
-        Imgproc.HoughLinesP(ink, segs, 1.0, Math.PI / 720, (0.15 * hd).toInt(), 0.25 * hd, 0.02 * hd)
+        houghP(ink, segs, Math.PI / 720, (0.15 * hd).toInt(), 0.25 * hd, 0.02 * hd, true, false, 0.35)
         class V(val mid: Double, val a: Double, val b: Double, val len: Double)
         val vl = ArrayList<V>()
         for (i in 0 until segs.rows()) {
@@ -720,7 +750,7 @@ object Processor {
         val ink = Mat()
         Imgproc.adaptiveThreshold(g, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
         val segs = Mat()
-        Imgproc.HoughLinesP(ink, segs, 1.0, Math.PI / 720, (0.1 * h).toInt(), 0.15 * h, 0.02 * h)
+        houghP(ink, segs, Math.PI / 720, (0.1 * h).toInt(), 0.15 * h, 0.02 * h, true, false, 0.1)
         val v = ArrayList<DoubleArray>()
         for (i in 0 until segs.rows()) {
             val l = segs.get(i, 0)
@@ -800,7 +830,7 @@ object Processor {
         val ink = Mat()
         Imgproc.adaptiveThreshold(g, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
         val segs = Mat()
-        Imgproc.HoughLinesP(ink, segs, 1.0, Math.PI / 720, (0.15 * hd).toInt(), 0.35 * hd, 0.02 * hd)
+        houghP(ink, segs, Math.PI / 720, (0.15 * hd).toInt(), 0.35 * hd, 0.02 * hd, true, false, 0.35)
         val v = ArrayList<DoubleArray>()
         for (i in 0 until segs.rows()) {
             val l = segs.get(i, 0)
@@ -1186,11 +1216,8 @@ object Processor {
         Imgproc.adaptiveThreshold(g, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
         g.release()
         val segs = Mat()
-        Imgproc.HoughLinesP(ink, segs, 1.0, Math.PI / 720, (0.2 * min(w, h)).toInt(), 0.3 * min(w, h), 0.02 * min(w, h))
-        val segs2 = Mat()   // خطوط أقصر عشان برواز الورقة اللي تحت بيبان متقطع
-        Imgproc.HoughLinesP(ink, segs2, 1.0, Math.PI / 360, (0.08 * min(w, h)).toInt(), 0.1 * min(w, h), 0.01 * min(w, h))
+        houghP(ink, segs, Math.PI / 720, (0.2 * min(w, h)).toInt(), 0.3 * min(w, h), 0.02 * min(w, h), true, false, 0.05)
         val I = ByteArray(w * h); ink.get(0, 0, I)
-        ink.release()
         fun frac(x0: Int, x1: Int, y0: Int, y1: Int): Double {
             val a = x0.coerceIn(0, w); val b = x1.coerceIn(0, w); val c = y0.coerceIn(0, h); val d = y1.coerceIn(0, h)
             if (b <= a || d <= c) return 0.0
@@ -1199,7 +1226,6 @@ object Processor {
             return n.toDouble() / ((b - a) * (d - c))
         }
         val vs = ArrayList<DoubleArray>(); val hs = ArrayList<DoubleArray>()   // مكان، طول
-        val tv = ArrayList<DoubleArray>(); val th = ArrayList<DoubleArray>()   // خطوط مايلة: مكان، طول
         for (i in 0 until segs.rows()) {
             val l = segs.get(i, 0); val dx = l[2] - l[0]; val dy = l[3] - l[1]
             val len = Math.hypot(dx, dy)
@@ -1207,24 +1233,26 @@ object Processor {
             else if (abs(dy) <= 0.03 * abs(dx)) hs.add(doubleArrayOf((l[1] + l[3]) / 2, abs(dx)))
         }
         segs.release()
-        for (i in 0 until segs2.rows()) {
-            val l = segs2.get(i, 0); val dx = l[2] - l[0]; val dy = l[3] - l[1]
-            val len = Math.hypot(dx, dy)
-            if (abs(dx) > 0.03 * abs(dy) && abs(dx) <= 0.45 * abs(dy)) tv.add(doubleArrayOf(min(l[0], l[2]), max(l[0], l[2]), len))
+        // نسخة 25: الخطوط المايلة (برواز الورقة اللي تحت، بيبان متقطع فبندور على خطوط أقصر) بنحسبها بس لما نحتاجها
+        val tv by lazy {
+            val segs2 = Mat(); val r = ArrayList<DoubleArray>()   // خطوط مايلة: من، لحد، طول
+            Imgproc.HoughLinesP(ink, segs2, 1.0, Math.PI / 360, (0.08 * min(w, h)).toInt(), 0.1 * min(w, h), 0.01 * min(w, h))
+            for (i in 0 until segs2.rows()) {
+                val l = segs2.get(i, 0); val dx = l[2] - l[0]; val dy = l[3] - l[1]
+                if (abs(dx) > 0.03 * abs(dy) && abs(dx) <= 0.45 * abs(dy)) r.add(doubleArrayOf(min(l[0], l[2]), max(l[0], l[2]), Math.hypot(dx, dy)))
+            }
+            segs2.release(); r
         }
-        segs2.release()
         // side: 0 شمال، 1 يمين، 2 فوق، 3 تحت → مكان القص الجديد أو null
         // بنقص بس لما يبقى فيه خط برواز طويل مستقيم قريب من الحرف، وبره منه خط طويل مايل (برواز ورقة تحتها) وحبر
         fun pick(side: Int): Int? {
             val vert = side < 2; val outerLow = side == 0 || side == 2
             val L = if (vert) w else h; val S = if (vert) h else w
             val ls = if (vert) vs else hs
-            val tl = if (vert) tv else th
             val cands = ls.map { it[0] }.distinct().filter { val d = if (outerLow) it else L - it; d > 0.01 * L && d < 0.22 * L }
                 .filter { c -> ls.filter { abs(it[0] - c) < 4 }.sumOf { it[1] } >= 0.6 * S }
             if (cands.isEmpty()) return null
             val pos = (if (outerLow) cands.minOrNull()!! else cands.maxOrNull()!!).toInt()
-            val tilted = tl.filter { if (outerLow) it[1] < pos - 3 else it[0] > pos + 3 }.sumOf { it[2] }
             val m = max(3, (0.008 * L).toInt())
             val out = if (vert) { if (outerLow) frac(0, pos - m, 0, h) else frac(pos + m, w, 0, h) }
                       else { if (outerLow) frac(0, w, 0, pos - m) else frac(0, w, pos + m, h) }
@@ -1232,11 +1260,13 @@ object Processor {
             val band = max(4, (0.015 * L).toInt())
             val near = if (vert) { if (outerLow) frac(pos - m - band, pos - m, 0, h) else frac(pos + m, pos + m + band, 0, h) }
                        else { if (outerLow) frac(0, w, pos - m - band, pos - m) else frac(0, w, pos + m, pos + m + band) }
-            if (tilted >= 0.25 * S && out >= 0.02 && near <= 0.015) return if (outerLow) pos - m else pos + m
-            return null
+            if (out < 0.02 || near > 0.015) return null
+            val tilted = tv.filter { if (outerLow) it[1] < pos - 3 else it[0] > pos + 3 }.sumOf { it[2] }
+            return if (tilted >= 0.25 * S) (if (outerLow) pos - m else pos + m) else null
         }
         val cut = IntArray(4) { -1 }
         for (sd in 0 until 2) cut[sd] = pick(sd) ?: -1   // شمال ويمين بس: فوق وتحت بيبقى فيهم كلام من نفس الورقة
+        ink.release()
         if (cut.all { it < 0 }) return gray
         val x0 = if (cut[0] >= 0) (cut[0] / s).toInt() else 0
         val x1 = if (cut[1] >= 0) (cut[1] / s).toInt() else w0

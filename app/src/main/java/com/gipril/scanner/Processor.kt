@@ -299,11 +299,12 @@ object Processor {
     // ---------- مطّ لمستطيل ----------
     private fun dist(a: Point, b: Point) = sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
 
-    fun warp(img: Mat, q: Array<Point>): Mat {
+    fun warp(img: Mat, q: Array<Point>, snapA4: Boolean = true): Mat {
         val (tl, tr, br, bl) = q
         val w = max(dist(tr, tl), dist(br, bl)).toInt()
         var h = max(dist(bl, tl), dist(br, tr)).toInt()
-        if (abs(h.toDouble() / w - 1.414) < 0.18) h = (w * 1.414).toInt()   // مقاس A4
+        // مقاس A4 (نسخة 27: مش للكروت الصغيرة زي البطاقة، كانت بتتمط)
+        if (snapA4 && abs(h.toDouble() / w - 1.414) < 0.18) h = (w * 1.414).toInt()
         val src = MatOfPoint2f(tl, tr, br, bl)
         val dst = MatOfPoint2f(Point(0.0, 0.0), Point(w.toDouble(), 0.0), Point(w.toDouble(), h.toDouble()), Point(0.0, h.toDouble()))
         val mtx = Imgproc.getPerspectiveTransform(src, dst)
@@ -399,7 +400,7 @@ object Processor {
      * مبيقلبش الصفحة 180 أبداً (الصور من الكاميرا بتبقى معدولة، والتخمين كان بيغلط في الكلام العربي).
      * وبيلف 90 بس لو الكلام كله واضح إنه رأسي (أربع سطور على الأقل)، مش صفحة فيها سطر أو اتنين.
      */
-    fun autoRotateDeg(g: Mat): Int {
+    fun autoRotateDeg(g: Mat, small: Boolean = false): Int {
         val s = 1000.0 / g.cols()
         val sm = Mat(); Imgproc.resize(g, sm, Size(), s, s, Imgproc.INTER_AREA)
         val ink = Mat()
@@ -410,6 +411,16 @@ object Processor {
         val rot90 = l90 >= 4 && l90 > 1.5 * l0 && linesScore(ink90) > linesScore(ink) * 1.15
         val up = if (rot90) upDownScore(ink90) else 0.0
         ink.release(); ink90.release()
+        // نسخة 27: كارت صغير في الصورة (زي البطاقة) شكله بالعرض دايمًا: لو طالع بالطول بنلفه
+        val ar = g.rows().toDouble() / g.cols()
+        val card = small && !rot90 && ar in 1.45..1.75
+        if (card) {
+            val k = Mat(); Imgproc.resize(g, k, Size(), s, s, Imgproc.INTER_AREA)
+            val ik = Mat(); Imgproc.adaptiveThreshold(k, ik, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0); k.release()
+            val i9 = Mat(); Core.rotate(ik, i9, Core.ROTATE_90_CLOCKWISE); ik.release()
+            val u = upDownScore(i9); i9.release()
+            return if (u < 0) 270 else 90
+        }
         return when {
             !rot90 -> 0
             up < 0 -> 270
@@ -1569,6 +1580,53 @@ object Processor {
         }
     }
 
+    /**
+     * نسخة 27: لو ورقة تانية نايمة على طرف الصفحة (مقلوبة أو مكرمشة)، الأركان بتمسك حرفها،
+     * فيطلع حرف واحد مايل جامد في نص الكلام وهو مش ماشي مع الحرف اللي قصاده.
+     * لو حرفين متقابلين ماشيين مع بعض والاتنين التانيين لأ، الحرف الشاذ بيتعدل يبقى موازي للي قصاده
+     * من عند الركن اللي بره أكتر (عشان مانقصش كلام).
+     */
+    private fun fixOddEdge(q: Array<Point>, bw: Int, bh: Int): Array<Point> {
+        val P = Array(4) { Point(q[it].x * bw, q[it].y * bh) }   // فوق-شمال، فوق-يمين، تحت-يمين، تحت-شمال
+        fun ang(a: Point, b: Point) = Math.toDegrees(Math.atan2(b.y - a.y, b.x - a.x))
+        fun angV(a: Point, b: Point) = Math.toDegrees(Math.atan2(b.x - a.x, b.y - a.y))
+        val at = ang(P[0], P[1]); val ab = ang(P[3], P[2]); val al = angV(P[0], P[3]); val ar = angV(P[1], P[2])
+        fun cross(a1: Point, a2: Point, b1: Point, b2: Point): Point? {
+            val d = (a2.x - a1.x) * (b2.y - b1.y) - (a2.y - a1.y) * (b2.x - b1.x)
+            if (abs(d) < 1e-9) return null
+            val t = ((b1.x - a1.x) * (b2.y - b1.y) - (b1.y - a1.y) * (b2.x - b1.x)) / d
+            return Point(a1.x + t * (a2.x - a1.x), a1.y + t * (a2.y - a1.y))
+        }
+        val out = P.map { Point(it.x, it.y) }.toTypedArray()
+        // المنظور العادي (الموبايل مايل) بيخلّي الحرفين المتقابلين مايلين عكس بعض بنفس القدر؛ الحرف الشاذ مش كده
+        if (abs(at - ab) > 8 && abs(at + ab) > 8 && abs(al - ar) < 3) {
+            val exp = -(al + ar) / 2   // ميل الحرف الأفقي المتوقع من الحرفين الرأسيين
+            val topBad = abs(at - exp) > abs(ab - exp)
+            val (good0, good1) = if (topBad) P[3] to P[2] else P[0] to P[1]
+            val dx = good1.x - good0.x; val dy = good1.y - good0.y
+            // الركن اللي بره أكتر: فوق = الأعلى، تحت = الأوطى (بالنسبة لاتجاه الحرف السليم)
+            val c0 = if (topBad) P[0] else P[3]; val c1 = if (topBad) P[1] else P[2]
+            fun off(c: Point) = (c.y - good0.y) * dx - (c.x - good0.x) * dy
+            val far = if (topBad) (if (off(c0) < off(c1)) c0 else c1) else (if (off(c0) > off(c1)) c0 else c1)
+            val f2 = Point(far.x + dx, far.y + dy)
+            val nl = cross(far, f2, P[0], P[3]) ?: return q; val nr = cross(far, f2, P[1], P[2]) ?: return q
+            if (topBad) { out[0] = nl; out[1] = nr } else { out[3] = nl; out[2] = nr }
+        } else if (abs(al - ar) > 8 && abs(al + ar) > 8 && abs(at - ab) < 3) {
+            val exp = -(at + ab) / 2
+            val leftBad = abs(al - exp) > abs(ar - exp)
+            val (good0, good1) = if (leftBad) P[1] to P[2] else P[0] to P[3]
+            val dx = good1.x - good0.x; val dy = good1.y - good0.y
+            val c0 = if (leftBad) P[0] else P[1]; val c1 = if (leftBad) P[3] else P[2]
+            fun off(c: Point) = (c.x - good0.x) * dy - (c.y - good0.y) * dx
+            val far = if (leftBad) (if (off(c0) < off(c1)) c0 else c1) else (if (off(c0) > off(c1)) c0 else c1)
+            val f2 = Point(far.x + dx, far.y + dy)
+            val nt = cross(far, f2, P[0], P[1]) ?: return q; val nb = cross(far, f2, P[3], P[2]) ?: return q
+            if (leftBad) { out[0] = nt; out[3] = nb } else { out[1] = nt; out[2] = nb }
+        } else return q
+        val r = Array(4) { Point((out[it].x / bw).coerceIn(0.0, 1.0), (out[it].y / bh).coerceIn(0.0, 1.0)) }
+        return if (plausible(r, bw, bh, 0.08)) r else q
+    }
+
     private fun isFullFrame(q: Array<Point>) =
         q.all { (it.x < 0.01 || it.x > 0.99) && (it.y < 0.01 || it.y > 0.99) }
 
@@ -1596,13 +1654,15 @@ object Processor {
         bmp.recycle()
         // نسخة 22: مفيش توسيع ثابت للأركان (كان بيدخّل الورق اللي تحت)؛ بنوسّع بس الناحية اللي قاصّة كلام
         if (manual == null && digital == null && !isFullFrame(q)) q = fitToPrint(rgba, q)
+        if (manual == null && digital == null) q = fixOddEdge(q, bw, bh)
         val qa = Array(4) { Point(q[it].x * bw, q[it].y * bh) }
         // نسخة 23: الصورة بتتحول رمادي الأول وبعدين تتمط (لون واحد بدل 4، أسرع وأخف على الذاكرة)
         val gray0 = Mat(); Imgproc.cvtColor(rgba, gray0, Imgproc.COLOR_RGBA2GRAY); rgba.release()
-        val warped = warp(gray0, qa); gray0.release()
+        val small = manual == null && digital == null && normArea(q) < 0.3
+        val warped = warp(gray0, qa, !small); gray0.release()
         val enh = enhance(warped); warped.release()
         var g = trim(enh, 0.006); enh.release()
-        val deg = rotation ?: autoRotateDeg(g)
+        val deg = rotation ?: autoRotateDeg(g, small)
         val rot = rotateBy(g, deg); if (rot !== g) g.release(); g = rot
         val cl = edgeClean(g, 0.03); if (cl !== g) g.release(); g = cl
         // نسخة 24: الصفحة تبان للمستخدم من هنا وهي لسه بتتعدل في الخلفية

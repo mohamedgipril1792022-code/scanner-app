@@ -118,6 +118,61 @@ object Processor {
      * فمبقاش يلغي رأي نموذج الأركان إلا لو لقى ورقة أكبر منه وشايلاه جواها.
      * وأي شكل عبارة عن شريط رفيع أو صغير أوي بيترفض بدل ما يتقص عليه.
      */
+    /**
+     * نسخة 26: صورة شاشة (سكرين شوت من قارئ PDF مثلًا) أو صفحة متصدّرة رقمي، مش صورة كاميرا.
+     * فيها صفوف كاملة لونها واحد بالظبط (شريط البرنامج فوق، الفاصل الرمادي بين الصفحات)، وده مستحيل في صورة كاميرا.
+     * بنقسم الصورة عند تغيّر لون الخلفية ونختار أكبر حتة فاتحة (الصفحة)، ومن غير أي ميل أو منظور.
+     */
+    private fun digitalPage(bmp: Bitmap): Array<Point>? {
+        val sc = minOf(1.0, 1200.0 / max(bmp.width, bmp.height))
+        val small = if (sc < 1.0) Bitmap.createScaledBitmap(bmp, (bmp.width * sc).toInt(), (bmp.height * sc).toInt(), false) else bmp
+        val rgba = Mat(); Utils.bitmapToMat(small, rgba); if (small !== bmp) small.recycle()
+        val g = Mat(); Imgproc.cvtColor(rgba, g, Imgproc.COLOR_RGBA2GRAY); rgba.release()
+        val w = g.cols(); val h = g.rows()
+        val px = ByteArray(w * h); g.get(0, 0, px); g.release()
+        // (من، لحد) في اتجاه واحد: الصفوف (أو الأعمدة) اللي لونها واحد، ومتوسطها
+        fun split(n: Int, m: Int, diff: Int, at: (Int, Int) -> Int): Pair<Double, IntArray?> {
+            val uni = BooleanArray(n); val lev = IntArray(n); val med = IntArray(n)
+            var cnt = 0
+            for (i in 0 until n) {
+                var lo = 255; var hi = 0; val hist = IntArray(256)
+                for (j in 0 until m) { val v = at(i, j); if (v < lo) lo = v; if (v > hi) hi = v; hist[v]++ }
+                var acc = 0; var md = 0; while (md < 255 && acc + hist[md] < m / 2) { acc += hist[md]; md++ }
+                med[i] = md
+                if (hi - lo <= 6) { uni[i] = true; lev[i] = (lo + hi) / 2; cnt++ }
+            }
+            val frac = cnt.toDouble() / n
+            // حتت متتالية: كل حتة ليها مستوى خلفية واحد
+            val segs = ArrayList<IntArray>()   // من، لحد، مستوى
+            var start = 0; var level = -1; var lastU = -1
+            for (i in 0 until n) {
+                if (!uni[i]) continue
+                if (level < 0) { level = lev[i]; lastU = i; continue }
+                // تغيير حقيقي في لون الخلفية: ٣ صفوف ورا بعض بنفس اللون الجديد (مش رعشة ضغط الصورة)
+                val run = i + 2 < n && uni[i + 1] && uni[i + 2] && abs(lev[i + 1] - lev[i]) <= 2 && abs(lev[i + 2] - lev[i]) <= 2
+                if (abs(lev[i] - level) >= diff && run && abs(lev[i + 1] - level) >= diff && abs(lev[i + 2] - level) >= diff) {
+                    // الحد بين المستويين: أول صف وسيطه أقرب للمستوى الجديد
+                    var b = lastU + 1
+                    while (b < i && abs(med[b] - lev[i]) >= abs(med[b] - level)) b++
+                    segs.add(intArrayOf(start, b - 1, level)); start = b; level = lev[i]
+                }
+                lastU = i
+            }
+            segs.add(intArrayOf(start, n - 1, maxOf(level, 0)))
+            val best = segs.filter { it[2] >= 200 }.maxByOrNull { it[1] - it[0] }
+            return frac to best
+        }
+        val (fr, rows) = split(h, w, 3) { y, x -> px[y * w + x].toInt() and 255 }
+        if (fr < 0.08 || rows == null || rows[1] - rows[0] < 0.3 * h) return null
+        val y0 = rows[0]; val y1 = rows[1]
+        // يمين وشمال: بس لو فيه هامش لونه مختلف بوضوح (رمادي حوالين الصفحة)
+        val (_, cols) = split(w, y1 - y0 + 1, 10) { x, y -> px[(y0 + y) * w + x].toInt() and 255 }
+        val x0 = if (cols != null && cols[1] - cols[0] >= 0.5 * w) cols[0] else 0
+        val x1 = if (cols != null && cols[1] - cols[0] >= 0.5 * w) cols[1] else w - 1
+        return arrayOf(Point(x0.toDouble() / w, y0.toDouble() / h), Point((x1 + 1.0) / w, y0.toDouble() / h),
+            Point((x1 + 1.0) / w, (y1 + 1.0) / h), Point(x0.toDouble() / w, (y1 + 1.0) / h))
+    }
+
     fun detect(bmp: Bitmap): Array<Point> {
         val full = arrayOf(Point(0.0, 0.0), Point(1.0, 0.0), Point(1.0, 1.0), Point(0.0, 1.0))
         return try {
@@ -702,6 +757,114 @@ object Processor {
         val out = Mat()
         Imgproc.warpPerspective(gray, out, mtx, Size(w0.toDouble(), h0.toDouble()), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
         return geoPersp(mtx, out)
+    }
+
+    /**
+     * نسخة 26: لو الصورة متصورة من زاوية كبيرة، سطور الصفحة وخطوط الجداول بتفضل مايلة بزوايا مختلفة
+     * (فوق مايل ناحية وتحت ناحية تانية). بنحسب تحويل منظور واحد يخلي الخطوط الأفقية أفقية والرأسية رأسية.
+     * بيشتغل بس لو الميل الباقي كبير، والتحويل بيصلحه فعلًا.
+     */
+    fun lineFit(gray: Mat): Mat {
+        val w0 = gray.cols(); val h0 = gray.rows(); val s = 1000.0 / max(w0, h0)
+        val g = Mat(); Imgproc.resize(gray, g, Size(), s, s, Imgproc.INTER_AREA)
+        val w = g.cols(); val h = g.rows()
+        val ink = Mat()
+        Imgproc.adaptiveThreshold(g, ink, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
+        g.release()
+        val segs = Mat()
+        Imgproc.HoughLinesP(ink, segs, 1.0, Math.PI / 720, (0.06 * max(w, h)).toInt(), 0.1 * max(w, h), 0.006 * max(w, h))
+        ink.release()
+        val cx = w / 2.0; val cy = h / 2.0; val S = max(w, h) / 2.0
+        // x1, y1, x2, y2 (مطبّعة)، الطول، أفقي؟
+        val L = ArrayList<DoubleArray>()
+        for (i in 0 until segs.rows()) {
+            val l = segs.get(i, 0); val dx = l[2] - l[0]; val dy = l[3] - l[1]
+            val hz = abs(dy) <= 0.6 * abs(dx); val vt = abs(dx) <= 0.6 * abs(dy)
+            if (!hz && !vt) continue
+            L.add(doubleArrayOf((l[0] - cx) / S, (l[1] - cy) / S, (l[2] - cx) / S, (l[3] - cy) / S, Math.hypot(dx, dy), if (hz) 1.0 else 0.0))
+        }
+        segs.release()
+        val nH = L.filter { it[5] > 0 }.sumOf { it[4] }; val nV = L.filter { it[5] == 0.0 }.sumOf { it[4] }
+        if (nH < 1.5 * w) return gray
+        fun err(t: DoubleArray, p: DoubleArray): Double {
+            fun mp(u: Double, v: Double): DoubleArray { val d = 1 + p[2] * u + p[3] * v; return doubleArrayOf((u + p[0] * v) / d, (p[1] * u + v) / d) }
+            val a = mp(t[0], t[1]); val b = mp(t[2], t[3])
+            var e = if (t[5] > 0) Math.atan2(b[1] - a[1], b[0] - a[0]) else -Math.atan2(b[0] - a[0], b[1] - a[1])
+            if (e > Math.PI / 2) e -= Math.PI; if (e < -Math.PI / 2) e += Math.PI
+            return e
+        }
+        val cap = Math.toRadians(5.0); val far = Math.toRadians(25.0)
+        fun score(p: DoubleArray): Double {
+            var a = 0.0; var b = 0.0
+            for (t in L) { val e = abs(err(t, p)); if (e > far) continue; a += t[4] * min(e, cap); b += t[4] }
+            return if (b > 0) a / b else 0.0
+        }
+        val p = DoubleArray(4)
+        val e0 = score(p)
+        if (e0 < Math.toRadians(1.5)) return gray
+        // أقل مربعات بأوزان (الخطوط اللي بعيدة كتير، زي الكتابة بخط اليد المايلة، وزنها أقل)
+        val lam = if (nV < 0.5 * h) 3.0 else 0.05
+        for (it in 0 until 12) {
+            val JtJ = Array(4) { DoubleArray(4) }; val Jte = DoubleArray(4)
+            for (t in L) {
+                val e = err(t, p); if (abs(e) > far) continue
+                val wt = t[4] * (if (abs(e) < Math.toRadians(2.0)) 1.0 else Math.toRadians(2.0) / abs(e))
+                val J = DoubleArray(4) { k -> val q = p.clone(); q[k] += 1e-4; (err(t, q) - e) / 1e-4 }
+                for (i in 0 until 4) { Jte[i] += wt * J[i] * e; for (j in 0 until 4) JtJ[i][j] += wt * J[i] * J[j] }
+            }
+            val tr = (0 until 4).sumOf { JtJ[it][it] } / 4 + 1e-9
+            for (i in 0 until 4) JtJ[i][i] += tr * (if (i == 0 || i == 3) lam else 0.05) * 0.1
+            val A = Mat(4, 4, CvType.CV_64F); val B = Mat(4, 1, CvType.CV_64F); val X = Mat()
+            for (i in 0 until 4) { for (j in 0 until 4) A.put(i, j, JtJ[i][j]); B.put(i, 0, -Jte[i]) }
+            Core.solve(A, B, X, Core.DECOMP_SVD)
+            for (i in 0 until 4) p[i] += X.get(i, 0)[0]
+            A.release(); B.release(); X.release()
+            p[0] = p[0].coerceIn(-0.35, 0.35); p[1] = p[1].coerceIn(-0.35, 0.35)
+            p[2] = p[2].coerceIn(-0.5, 0.5); p[3] = p[3].coerceIn(-0.5, 0.5)
+        }
+        val e1 = score(p)
+        if (e1 > 0.5 * e0) return gray
+        // التحويل بالحجم الكامل: نفس الإحداثيات المطبّعة حوالين نص الصورة
+        val Cx = w0 / 2.0; val Cy = h0 / 2.0; val Sf = max(w0, h0) / 2.0
+        val N = Mat(3, 3, CvType.CV_64F); N.put(0, 0, 1 / Sf, 0.0, -Cx / Sf, 0.0, 1 / Sf, -Cy / Sf, 0.0, 0.0, 1.0)
+        val Ni = Mat(3, 3, CvType.CV_64F); Ni.put(0, 0, Sf, 0.0, Cx, 0.0, Sf, Cy, 0.0, 0.0, 1.0)
+        val M = Mat(3, 3, CvType.CV_64F); M.put(0, 0, 1.0, p[0], 0.0, p[1], 1.0, 0.0, p[2], p[3], 1.0)
+        val t1 = Mat(); Core.gemm(M, N, 1.0, Mat(), 0.0, t1)
+        val Hm = Mat(); Core.gemm(Ni, t1, 1.0, Mat(), 0.0, Hm)
+        N.release(); Ni.release(); M.release(); t1.release()
+        // التحويل مايوديش الصفحة بعيد (أركان الصورة متتحركش أكتر من ربعها)
+        val corners = MatOfPoint2f(Point(0.0, 0.0), Point(w0.toDouble(), 0.0), Point(w0.toDouble(), h0.toDouble()), Point(0.0, h0.toDouble()))
+        val moved = MatOfPoint2f(); Core.perspectiveTransform(corners, moved, Hm)
+        val a0 = corners.toArray(); val b0 = moved.toArray()
+        for (i in 0 until 4) if (abs(a0[i].x - b0[i].x) > 0.25 * w0 || abs(a0[i].y - b0[i].y) > 0.25 * h0) { Hm.release(); return gray }
+        val out = Mat()
+        Imgproc.warpPerspective(gray, out, Hm, Size(w0.toDouble(), h0.toDouble()), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        val r = geoPersp(Hm, out)
+        Hm.release()
+        return r
+    }
+
+    /** نسخة 26: شريط غامق على حرف الصفحة (مكتب أو ملف تحت الورقة) بيتشال: عمود أغلبه غامق مش ورق */
+    fun trimDark(g: Mat): Mat {
+        val w = g.cols(); val h = g.rows()
+        val s = 600.0 / max(w, h)
+        val sm = Mat(); Imgproc.resize(g, sm, Size(), s, s, Imgproc.INTER_AREA)
+        val dk = Mat(); Imgproc.threshold(sm, dk, 170.0, 1.0, Imgproc.THRESH_BINARY_INV); sm.release()
+        val cols = Mat(); Core.reduce(dk, cols, 0, Core.REDUCE_AVG, CvType.CV_64F)
+        val rows = Mat(); Core.reduce(dk, rows, 1, Core.REDUCE_AVG, CvType.CV_64F)
+        val sw = dk.cols(); val sh = dk.rows(); dk.release()
+        val cv = DoubleArray(sw); cols.get(0, 0, cv); val rv = DoubleArray(sh); rows.get(0, 0, rv)
+        cols.release(); rows.release()
+        fun cut(v: DoubleArray, fromEnd: Boolean): Int {
+            val n = v.size; var k = 0
+            while (k < 0.15 * n) { val i = if (fromEnd) n - 1 - k else k; if (v[i] < 0.6) break; k++ }
+            return if (k >= 0.01 * n) k else 0
+        }
+        val l = cut(cv, false); val r = cut(cv, true); val t = cut(rv, false); val b = cut(rv, true)
+        if (l + r + t + b == 0) return g
+        val x0 = (l / s).toInt(); val x1 = w - (r / s).toInt(); val y0 = (t / s).toInt(); val y1 = h - (b / s).toInt()
+        if (x1 - x0 < 0.6 * w || y1 - y0 < 0.6 * h) return g
+        return g.submat(y0, y1, x0, x1).clone()
     }
 
     /** آخر خطوة: الإطار المطبوع أو حدود الجدول يمين وشمال يبقوا رأسيين بالظبط */
@@ -1345,8 +1508,10 @@ object Processor {
     }
 
     fun fullStraighten(gray: Mat): Mat {
-        var g = deskew(gray)
-        if (g !== gray) gray.release()
+        val lf = lineFit(gray)
+        var g = deskew(lf)
+        if (lf !== gray) gray.release()
+        if (g !== lf) lf.release()
         // نسخة 21: لو فيه إطار مطبوع، هو المرجع (مرتين عشان التاني يكمّل اللي فضل)
         val fr1 = frameRect(g)
         if (fr1 != null) {
@@ -1424,12 +1589,13 @@ object Processor {
      */
     private fun processAt(orig: File, outFile: File, manual: Array<Point>?, rotation: Int?, side: Int, preview: ((Mat) -> Unit)?): Result {
         val bmp = loadOriented(orig, side)
-        var q = manual?.let { order(it.toList()) } ?: detect(bmp)
+        val digital = if (manual == null) try { digitalPage(bmp) } catch (e: Throwable) { null } else null
+        var q = manual?.let { order(it.toList()) } ?: digital ?: detect(bmp)
         val rgba = Mat(); Utils.bitmapToMat(bmp, rgba)
         val bw = bmp.width; val bh = bmp.height
         bmp.recycle()
         // نسخة 22: مفيش توسيع ثابت للأركان (كان بيدخّل الورق اللي تحت)؛ بنوسّع بس الناحية اللي قاصّة كلام
-        if (manual == null && !isFullFrame(q)) q = fitToPrint(rgba, q)
+        if (manual == null && digital == null && !isFullFrame(q)) q = fitToPrint(rgba, q)
         val qa = Array(4) { Point(q[it].x * bw, q[it].y * bh) }
         // نسخة 23: الصورة بتتحول رمادي الأول وبعدين تتمط (لون واحد بدل 4، أسرع وأخف على الذاكرة)
         val gray0 = Mat(); Imgproc.cvtColor(rgba, gray0, Imgproc.COLOR_RGBA2GRAY); rgba.release()
@@ -1444,6 +1610,7 @@ object Processor {
         // نسخة 23: تعديل الميل والسطور على نسخة صغيرة، وتعديل واحد بالحجم الكامل، والقص على الورقة نفسها
         val sp = straightenPage(g); g.release(); g = sp
         val tr = trimEdges(g); if (tr !== g) { g.release(); g = tr }
+        val td = trimDark(g); if (td !== g) { g.release(); g = td }
         val ec = edgeClean(g, 0.02); if (ec !== g) g.release(); g = ec
         // نسخة 24: في الآخر بس (عشان التعديل يفضل زي 23): الحروف الباهتة تغمق، وتوضيح خفيف، وجودة حفظ أعلى
         val lut = Mat(1, 256, CvType.CV_8U)

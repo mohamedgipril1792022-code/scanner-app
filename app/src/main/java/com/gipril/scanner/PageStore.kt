@@ -125,6 +125,13 @@ object PageStore {
     /** صورة سريعة للصفحة وهي لسه بتتعالج */
     fun preview(id: Long) = File(dir, "${id}_prev.jpg")
     private fun quadFile(id: Long) = File(dir, "${id}.quad")
+    private fun autoQuadFile(id: Long) = File(dir, "${id}.autoquad")
+
+    /** الأركان اللي البرنامج حطها تلقائي (قبل أي تعديل منك) */
+    fun autoQuad(id: Long): Array<Point>? = try {
+        val v = autoQuadFile(id).readText().split(",").map { it.toDouble() }
+        Array(4) { Point(v[it * 2], v[it * 2 + 1]) }
+    } catch (e: Exception) { null }
     /** لفة الصفحة: «درجات,1» يعني المستخدم لفها بنفسه (التدوير التلقائي مايشتغلش عليها) */
     private fun rotFile(id: Long) = File(dir, "${id}.rot")
 
@@ -178,6 +185,8 @@ object PageStore {
                     val f = scan(id)
                     if (!out.renameTo(f)) { f.delete(); out.renameTo(f) }
                     quadFile(id).writeText(r.quad.joinToString(",") { "${it.x},${it.y}" })
+                    // نسخة 28: الأركان اللي البرنامج حطها لوحده (للمقارنة بتصحيحك)
+                    if (manual == null) autoQuadFile(id).writeText(r.quad.joinToString(",") { "${it.x},${it.y}" })
                     writeRot(id, r.rotation, lock != null)
                     state[id] = DONE
                 }
@@ -243,7 +252,7 @@ object PageStore {
 
     fun delete(id: Long) {
         pages.remove(id); state.remove(id); gen[id] = (gen[id] ?: 0) + 1; saveOrder()
-        orig(id).delete(); scan(id).delete(); preview(id).delete(); quadFile(id).delete(); rotFile(id).delete()
+        orig(id).delete(); scan(id).delete(); preview(id).delete(); quadFile(id).delete(); autoQuadFile(id).delete(); rotFile(id).delete()
         notifyChange()
     }
 

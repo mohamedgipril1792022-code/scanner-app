@@ -80,7 +80,10 @@ class EditActivity : AppCompatActivity() {
         editBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(6), d(6), d(6), d(10)); visibility = View.GONE }
         editBar.addView(Ui.pill(this, "✔ تطبيق", Ui.ACCENT, Color.WHITE, 16f).apply {
             setOnClickListener {
-                PageStore.enqueue(pageId, corners.quad.map { Point(it.x.toDouble(), it.y.toDouble()) }.toTypedArray())
+                val mine = corners.quad.map { Point(it.x.toDouble(), it.y.toDouble()) }.toTypedArray()
+                // نسخة 28: تصحيحك بيتحفظ على الموبايل عشان تبعته من «ابعت تصحيحاتي»
+                Corrections.save(this@EditActivity, PageStore.orig(pageId), PageStore.autoQuad(pageId), mine)
+                PageStore.enqueue(pageId, mine)
                 endEdit()
             }
         }, Ui.lp(0, d(56), 1.3f, d(4)))

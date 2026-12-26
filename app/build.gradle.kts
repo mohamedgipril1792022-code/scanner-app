@@ -32,20 +32,11 @@ android {
         ndk { abiFilters += if (abi32) listOf("armeabi-v7a") else listOf("arm64-v8a") }
     }
 
-    signingConfigs {
-        create("rel") {
-            storeFile = file("release.jks")
-            storePassword = "scanner123"
-            keyAlias = "scanner"
-            keyPassword = "scanner123"
-        }
-    }
+    // التوقيع بيتم بعد البناء في signing/sign.sh بمفتاح محفوظ في GitHub Secrets، مش هنا
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("rel")
         }
-        debug { signingConfig = signingConfigs.getByName("rel") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

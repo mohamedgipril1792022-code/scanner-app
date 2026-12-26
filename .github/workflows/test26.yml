@@ -30,8 +30,11 @@ jobs:
       # رقم البناء 60: أعلى من الرسمية 24 و25 (50) عشان تتركب فوقها من غير ما تمسح البرنامج
       - name: Build
         run: gradle assembleRelease -Pvc=60 --stacktrace
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk Scanner-test26.apk
+      - name: Sign
+        env:
+          SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: signing/sign.sh app/build/outputs/apk/release/app-release-unsigned.apk Scanner-test26.apk
       - name: Publish test release (not latest)
         uses: softprops/action-gh-release@v2
         with:

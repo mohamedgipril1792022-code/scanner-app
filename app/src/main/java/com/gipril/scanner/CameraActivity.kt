@@ -32,7 +32,6 @@ class CameraActivity : AppCompatActivity() {
     private lateinit var thumb: ImageView
     private lateinit var flashOverlay: View
     private lateinit var hint: TextView
-    private lateinit var frameView: QuadView
     // نسخة 29: التصوير التلقائي
     private var auto = true
     private var liveOk = true
@@ -46,8 +45,6 @@ class CameraActivity : AppCompatActivity() {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         val preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_CENTER }
         root.addView(preview, FrameLayout.LayoutParams(-1, -1))
-        frameView = QuadView(this)
-        root.addView(frameView, FrameLayout.LayoutParams(-1, -1))
         flashOverlay = View(this).apply { setBackgroundColor(Color.WHITE); alpha = 0f }
         root.addView(flashOverlay, FrameLayout.LayoutParams(-1, -1))
 
@@ -158,12 +155,10 @@ class CameraActivity : AppCompatActivity() {
             val raw = im.toBitmap(); val deg = im.imageInfo.rotationDegrees
             val bmp = if (deg == 0) raw else Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, Matrix().apply { postRotate(deg.toFloat()) }, true)
             val (q, sharp, look) = Processor.live(bmp)
-            val asp = bmp.width.toFloat() / bmp.height
             if (bmp !== raw) bmp.recycle(); raw.recycle()
             val st = shot.feed(q, sharp, look, SystemClock.elapsedRealtime())
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                frameView.set(q, asp, st == AutoShot.State.HOLD || st == AutoShot.State.SHOOT || st == AutoShot.State.TAKEN)
                 hint.text = if (!auto) "خلي الورقة كلها جوه الكادر" else when (st) {
                     AutoShot.State.NO_PAGE, AutoShot.State.OUTSIDE -> "خلي الورقة كلها جوه الكادر"
                     AutoShot.State.FAR -> "قرّب شوية"

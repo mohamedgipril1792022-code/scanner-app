@@ -36,10 +36,10 @@ class EditActivity : AppCompatActivity() {
 
         // شريط الصفحات: تتنقل من جوه الصفحة نفسها من غير ما ترجع للشبكة
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(d(8), d(8), d(8), d(4)) }
-        top.addView(Ui.pill(this, "السابقة", Ui.CARD2, Ui.TEXT, 14f).apply { setOnClickListener { step(-1) } }, Ui.lp(0, d(44), 1f, d(2)))
+        top.addView(Ui.pill(this, "السابقة", Ui.CARD2, Ui.TEXT, 14f).apply { setPadding(0, 0, 0, 0); includeFontPadding = true; setOnClickListener { step(-1) } }, Ui.lp(0, d(44), 1f, d(2)))
         counter = TextView(this).apply { textSize = 15f; setTextColor(Ui.TEXT); gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD }
         top.addView(counter, Ui.lp(0, -2, 1.4f, d(2)))
-        top.addView(Ui.pill(this, "التالية", Ui.CARD2, Ui.TEXT, 14f).apply { setOnClickListener { step(1) } }, Ui.lp(0, d(44), 1f, d(2)))
+        top.addView(Ui.pill(this, "التالية", Ui.CARD2, Ui.TEXT, 14f).apply { setPadding(0, 0, 0, 0); includeFontPadding = true; setOnClickListener { step(1) } }, Ui.lp(0, d(44), 1f, d(2)))
         root.addView(top, Ui.lp(-1, -2))
 
         val frame = FrameLayout(this)

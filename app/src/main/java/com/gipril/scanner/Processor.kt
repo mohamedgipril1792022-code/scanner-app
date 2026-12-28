@@ -1686,15 +1686,14 @@ object Processor {
         val small = manual == null && digital == null && normArea(q) < 0.3
         val gray0 = Mat(); Imgproc.cvtColor(rgba, gray0, Imgproc.COLOR_RGBA2GRAY)
         val wg = warp(gray0, qa, !small); gray0.release()
-        val warped = if (color) {
-            Imgproc.cvtColor(rgba, rgba, Imgproc.COLOR_RGBA2BGR); warp(rgba, qa, !small)
-        } else wg
+        Imgproc.cvtColor(rgba, rgba, Imgproc.COLOR_RGBA2BGR)
+        val warped = warp(rgba, qa, !small)
         rgba.release()
         // نسخة 29: صورتين ماشيين مع بعض: g (التبييض القديم) بيتحسب عليها القص والميل زي ما كانوا بالظبط،
         // وlook (التبييض الجديد، رمادي أو ألوان) هي اللي بتتحفظ، وبياخد نفس كل خطوة
-        val enh = enhance(wg); if (warped !== wg) wg.release()
+        val enh = enhance(wg); wg.release()
         val sized = Mat(); Imgproc.resize(warped, sized, enh.size(), 0.0, 0.0, if (enh.cols() > warped.cols()) Imgproc.INTER_CUBIC else Imgproc.INTER_AREA); warped.release()
-        val white = Whiten.apply(sized); sized.release()
+        val white = Whiten.apply(sized, color); sized.release()
         var g = trim(enh, 0.006); enh.release()
         var look = trim(white, 0.006); white.release()
         fun clean(band: Double) {

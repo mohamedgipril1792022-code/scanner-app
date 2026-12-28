@@ -8,7 +8,7 @@ plugins {
 }
 
 // رقم النسخة: يتغير مع كل تحديث
-val versionNo = 29
+val versionNo = 30
 // فلاج البناء: abi32 = نسخة 32-بت (الأصل 64-بت)
 val abi32 = (project.findProperty("abi32") as String?) == "true"
 val buildDate: String = ZonedDateTime.now(ZoneId.of("Africa/Cairo"))

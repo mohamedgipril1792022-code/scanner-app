@@ -1,6 +1,6 @@
-name: Build test 29 APK
+name: Build test 30 APK
 
-# النسخة التجريبية (29): بتتبني من الفرع ده بس وبتنزل في إصدار تجريبي لوحده
+# النسخة التجريبية (30): بتتبني من الفرع ده بس وبتنزل في إصدار تجريبي لوحده
 # (الإصدار «latest» اللي البرنامج بيحدّث منه مش بيتلمس)
 on:
   push:
@@ -27,18 +27,18 @@ jobs:
           mkdir -p app/src/main/assets
           curl -L --fail -o app/src/main/assets/u2netp.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
           echo "8e83ca70e441ab06c318d82300c84806  app/src/main/assets/u2netp.onnx" | md5sum -c
-      # رقم البناء 73: أعلى من الرسمية 26 (70) والتجريبية 27 (71) و28 (72) عشان تتركب فوقها من غير ما تمسح البرنامج
+      # رقم البناء 74: أعلى من الرسمية 26 (70) والتجريبية 27 (71) و28 (72) و29 (73) عشان تتركب فوقها من غير ما تمسح البرنامج
       - name: Build
-        run: gradle assembleRelease -Pvc=73 --stacktrace
+        run: gradle assembleRelease -Pvc=74 --stacktrace
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk Scanner-test29.apk
+        run: cp app/build/outputs/apk/release/app-release.apk Scanner-test30.apk
       - name: Publish test release (not latest)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: test29
+          tag_name: test30
           target_commitish: ${{ github.sha }}
-          name: "My Scanner 29 - نسخة تجريبية"
-          body: "نسخة 29 التجريبية: الختم المليان والتوقيع التخين مابقوش بيتمسحوا في التبييض، واختيار ألوان أو أبيض وأسود (من الكاميرا أو من جوه الصفحة)، وتصوير تلقائي لما الورقة تثبت مع إطار حواليها. وفيها كل تعديلات 27 و28. الإصدار الرسمي latest لسه على نسخة 26."
+          name: "My Scanner 30 - نسخة تجريبية"
+          body: "نسخة 30 التجريبية: ظل الموبايل والإيد بيتشال من على الورق (كان بيطلع رمادي في 29)، والختم المليان لسه محفوظ. وفيها كل تعديلات 29. الإصدار الرسمي latest لسه على نسخة 26."
           prerelease: true
           make_latest: false
-          files: Scanner-test29.apk
+          files: Scanner-test30.apk

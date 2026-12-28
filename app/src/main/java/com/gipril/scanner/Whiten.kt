@@ -17,6 +17,10 @@ import kotlin.math.roundToInt
 object Whiten {
     private const val WHITE = 0.92
     private const val GAMMA = 1.25
+    /** أغمق من كده بالنسبة للورق = حبر مليان مش ظل */
+    private const val SOLID = 0.42f
+    /** ملون أكتر من كده = ختم مش ظل (الظل لونه قريب من الورق) */
+    private const val TINTED = 0.28f
     /** قد إيه لون الورق القريب من الأبيض بيتحيّد (عشان الاصفرار يروح ولون الختم يفضل) */
     private const val NEUTRAL = 0.85
 
@@ -86,9 +90,64 @@ object Whiten {
         return out
     }
 
-    fun apply(img: Mat): Mat {
-        val bg = paper(img)
-        val n = Mat(); Core.divide(img, bg, n, 255.0); bg.release()
+    /**
+     * نسخة 30: ظل الموبايل أو الإيد كان بيتحسب حبر زي الختم فيفضل رمادي.
+     * دلوقتي لون الورق بيتقاس من قريب (فالظل بيروح)، إلا في الحتت الغامقة قوي أو الملونة (ختم):
+     * دي بتتملي بلون الورق اللي حواليها عشان الختم يفضل.
+     */
+    private fun localPaper(img: Mat): Mat {
+        val far = paper(img)
+        val s = min(1.0, 420.0 / img.cols())
+        val sm = Mat(); Imgproc.resize(img, sm, Size(), s, s, Imgproc.INTER_AREA)
+        val near = Mat(); val k = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(9.0, 9.0))
+        Imgproc.morphologyEx(sm, near, Imgproc.MORPH_CLOSE, k); k.release()
+        Imgproc.medianBlur(near, near, 7)
+        val fs = Mat(); Imgproc.resize(far, fs, sm.size(), 0.0, 0.0, Imgproc.INTER_AREA); far.release(); sm.release()
+        val w = near.cols(); val h = near.rows(); val c = near.channels()
+        val a = ByteArray(w * h * c); near.get(0, 0, a); val b = ByteArray(w * h * c); fs.get(0, 0, b); fs.release()
+        // 1 = ورق (أو ظل عليه)، 0 = حتة حبر مليانة
+        val ok = ByteArray(w * h)
+        for (i in 0 until w * h) {
+            var mx = 0f; var mn = 9f; var sum = 0f
+            for (j in 0 until c) {
+                val r = (a[i * c + j].toInt() and 255) / max(1, b[i * c + j].toInt() and 255).toFloat()
+                if (r > mx) mx = r; if (r < mn) mn = r; sum += r
+            }
+            ok[i] = if (sum / c < SOLID || (mx - mn) / max(mx, 0.01f) > TINTED) 0 else 1
+        }
+        val m = Mat(h, w, CvType.CV_8U); m.put(0, 0, ok)
+        val holes = w * h - Core.countNonZero(m)
+        var bg = near
+        if (holes > 0) {
+            Imgproc.erode(m, m, Mat.ones(9, 9, CvType.CV_8U))
+            val f = Mat(); near.convertTo(f, CvType.CV_32F)
+            val m1 = Mat(); m.convertTo(m1, CvType.CV_32F)
+            val m3 = rep(m1, c)
+            val num = Mat(); Core.multiply(f, m3, num); f.release(); m3.release()
+            val sig = Size(0.0, 0.0)
+            Imgproc.GaussianBlur(num, num, sig, 14.0); Imgproc.GaussianBlur(m1, m1, sig, 14.0)
+            // بعيد عن أي ورق: لون الورق العام
+            val gone = Mat(); Imgproc.threshold(m1, gone, 0.004, 1.0, Imgproc.THRESH_BINARY_INV); gone.convertTo(gone, CvType.CV_8U)
+            Core.max(m1, Scalar(1e-4), m1)
+            val d3 = rep(m1, c); m1.release(); Core.divide(num, d3, num); d3.release()
+            val fill = Mat(); num.convertTo(fill, CvType.CV_8U); num.release()
+            val ff = Mat(h, w, near.type()); ff.put(0, 0, b); ff.copyTo(fill, gone); ff.release(); gone.release()
+            near.copyTo(fill, m); near.release()
+            bg = fill
+        }
+        m.release()
+        Imgproc.GaussianBlur(bg, bg, Size(0.0, 0.0), 1.5)
+        val out = Mat(); Imgproc.resize(bg, out, img.size(), 0.0, 0.0, Imgproc.INTER_CUBIC); bg.release()
+        return out
+    }
+
+    /** [img] ألوان دايمًا (عشان نعرف الختم الملون من الظل)، والناتج ألوان أو رمادي */
+    fun apply(img: Mat, color: Boolean): Mat {
+        var bg = localPaper(img)
+        var src = img
+        if (!color) { val g = gray(bg); bg.release(); bg = g; src = gray(img) }
+        val n = Mat(); Core.divide(src, bg, n, 255.0); bg.release()
+        if (src !== img) src.release()
         // نقطة السواد من الحبر نفسه
         val sm = small(n, 700.0); val sg = gray(sm); sm.release()
         val gd = ByteArray((sg.total()).toInt()); sg.get(0, 0, gd); sg.release()

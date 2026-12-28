@@ -461,9 +461,9 @@ object Processor {
                 var x = 0
                 while (x + n <= a.cols()) {
                     val b = ByteArray(n * n); val c = a.submat(y, y + n, x, x + n).clone(); c.get(0, 0, b); c.release()
-                    val dark = b.count { (it.toInt() and 255) < 140 } / (n * n).toDouble()
+                    val dark = b.count { (it.toInt() and 255) < 175 } / (n * n).toDouble()
                     // أغمق من كده يبقى مش كلام (ختم مليان أو سواد)
-                    if (dark > 0.015 && dark < 0.45) list.add(Pair(dark, b))
+                    if (dark > 0.02 && dark < 0.5) list.add(Pair(dark, b))
                     x += step
                 }
                 y += step
@@ -477,7 +477,8 @@ object Processor {
             val best = v.indices.maxByOrNull { v[it] }!!
             val second = v.indices.filter { it != best }.maxOf { v[it] }
             // مش متأكد: لو معدولة سيبها، غير كده الطريقة القديمة
-            if (v[best] - second < 0.7) return null
+            // وحتت قليلة (صفحة شبه فاضية) محتاجة تأكيد أكتر
+            if (v[best] - second < (if (top.size < 10) 1.5 else 0.8)) return null
             return (360 - 90 * best) % 360
         } catch (e: Throwable) { return null }
     }
@@ -1806,6 +1807,7 @@ object Processor {
         clean(0.03)
         Whiten.clearEdges(g, look)
         Whiten.clearBlobs(g, look)
+        Whiten.clearSpeckle(g, look)
         // نسخة 24: الصفحة تبان للمستخدم من هنا وهي لسه بتتعدل في الخلفية
         if (preview != null) try { preview(look) } catch (_: Throwable) {}
         // نسخة 23: تعديل الميل والسطور على نسخة صغيرة، وتعديل واحد بالحجم الكامل، والقص على الورقة نفسها

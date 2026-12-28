@@ -252,6 +252,53 @@ object Whiten {
         lab.release(); d.release(); a.release()
     }
 
+    /**
+     * نسخة 34: شريط السجادة/القماش المنقّط اللي بيطلع على جنب الصفحة.
+     * النقش مفيهوش فراغ أبيض بين السطور زي الكلام: أكبر مسافة بيضا حوالين كل نقطة صغيرة. بنمسح الشريط لو طويل وضيّق ولازق في جنب.
+     */
+    fun clearSpeckle(g: Mat, look: Mat) {
+        val lg = gray(look)
+        val s = min(1.0, 900.0 / max(lg.cols(), lg.rows()))
+        val a = Mat(); Imgproc.resize(lg, a, Size(), s, s, Imgproc.INTER_AREA); lg.release()
+        val w = a.cols(); val h = a.rows()
+        Imgproc.threshold(a, a, 169.0, 255.0, Imgproc.THRESH_BINARY)
+        val d = Mat(); Imgproc.distanceTransform(a, d, Imgproc.DIST_L2, 3); a.release()
+        Core.copyMakeBorder(d, d, 20, 20, 20, 20, Core.BORDER_REFLECT)
+        Imgproc.dilate(d, d, Mat.ones(21, 21, CvType.CV_8U))
+        val mx = d.submat(20, 20 + h, 20, 20 + w).clone(); d.release()
+        val v = FloatArray(w * h); mx.get(0, 0, v)
+        val lo = Mat(h, w, CvType.CV_8U); lo.put(0, 0, ByteArray(w * h) { if (v[it] < 5.6f) 1 else 0 }); mx.release()
+        val lab = Mat(); val st = Mat(); val cen = Mat()
+        val n = Imgproc.connectedComponentsWithStats(lo, lab, st, cen, 8, CvType.CV_32S); cen.release(); lo.release()
+        val l = IntArray(w * h); lab.get(0, 0, l); lab.release()
+        val seed = IntArray(n); for (i in l.indices) if (v[i] < 3.6f) seed[l[i]]++
+        val kill = BooleanArray(n); var any = false
+        for (k in 1 until n) {
+            val x = st.get(k, 0)[0].toInt(); val cw = st.get(k, 2)[0].toInt(); val ch = st.get(k, 3)[0].toInt(); val area = st.get(k, 4)[0]
+            // رفيع وطويل ولازق في الحرف ومليان: مش عمود كلام
+            val thin = min(x, w - x - cw) <= 2 && cw < 0.12 * w && ch > 0.4 * h && area > 0.4 * cw * ch
+            if (seed[k] < 0.0012 * w * h || ch < 0.1 * h || cw > 0.24 * w || seed[k] < (if (thin) 0.03 else 0.12) * area) continue
+            if (min(x, w - x - cw) > 0.065 * w) continue
+            kill[k] = true; any = true
+        }
+        st.release()
+        if (!any) return
+        val m = Mat(h, w, CvType.CV_8U); m.put(0, 0, ByteArray(w * h) { if (kill[l[it]]) -1 else 0 })
+        Imgproc.dilate(m, m, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(25.0, 25.0)))
+        val b = ByteArray(w * h); m.get(0, 0, b)
+        for (y in 0 until h) {      // واللي بين الشريط وحرف الصفحة
+            val o = y * w; var p = 0
+            while (p < w && b[o + p].toInt() == 0) p++
+            if (p < 0.15 * w) for (x in 0 until p) b[o + x] = -1
+            p = w - 1
+            while (p >= 0 && b[o + p].toInt() == 0) p--
+            if (p > 0.85 * w) for (x in p until w) b[o + x] = -1
+        }
+        m.put(0, 0, b)
+        val full = Mat(); Imgproc.resize(m, full, look.size(), 0.0, 0.0, Imgproc.INTER_NEAREST); m.release()
+        look.setTo(Scalar.all(255.0), full); g.setTo(Scalar(255.0), full); full.release()
+    }
+
     /** الحتت اللي فرقها أكبر من الحد ولازقة في حرف الصورة */
     private fun touching(diff: Mat, thr: Double): Mat {
         val a = Mat(); Imgproc.threshold(diff, a, thr, 255.0, Imgproc.THRESH_BINARY)

@@ -238,28 +238,6 @@ object Processor {
         } catch (e: Throwable) { full }
     }
 
-    /**
-     * نسخة 29: كشف سريع للكاميرا المباشرة (نموذج الأركان بس) + وضوح الصورة + صورة مصغرة 24×32 للمقارنة.
-     * القص النهائي مش بيعتمد عليه، بيتحسب من الصورة الكبيرة زي ما هو.
-     */
-    fun live(bmp: Bitmap): Triple<FloatArray?, Double, IntArray> {
-        val (pts, score) = net.detect(bmp, fast = true)
-        var q: FloatArray? = null
-        if (score > 0.5f && pts.size == 4) {
-            val o = order(pts.toList())
-            if (plausible(o, bmp.width, bmp.height, 0.08)) q = FloatArray(8) { (if (it % 2 == 0) o[it / 2].x else o[it / 2].y).toFloat() }
-        }
-        val rgba = Mat(); Utils.bitmapToMat(bmp, rgba)
-        val g = Mat(); Imgproc.cvtColor(rgba, g, Imgproc.COLOR_RGBA2GRAY); rgba.release()
-        val mid = g.submat(g.rows() / 4, g.rows() * 3 / 4, g.cols() / 4, g.cols() * 3 / 4)
-        val lap = Mat(); Imgproc.Laplacian(mid, lap, CvType.CV_16S, 3, 1.0, 0.0); mid.release()
-        val mu = MatOfDouble(); val sd = MatOfDouble(); Core.meanStdDev(lap, mu, sd); lap.release()
-        val dev = sd.get(0, 0)[0]; mu.release(); sd.release()
-        val t = Mat(); Imgproc.resize(g, t, Size(24.0, 32.0), 0.0, 0.0, Imgproc.INTER_AREA); g.release()
-        val b = ByteArray(24 * 32); t.get(0, 0, b); t.release()
-        return Triple(q, dev * dev, IntArray(b.size) { b[it].toInt() and 255 })
-    }
-
     fun order(p: List<Point>): Array<Point> {
         val tl = p.minBy { it.x + it.y }; val br = p.maxBy { it.x + it.y }
         val tr = p.minBy { it.y - it.x }; val bl = p.maxBy { it.y - it.x }

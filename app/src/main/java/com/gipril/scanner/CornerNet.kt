@@ -17,7 +17,7 @@ import kotlin.math.hypot
  */
 class CornerNet(ctx: Context) {
     private val env = OrtEnvironment.getEnvironment()
-    // نسخة 31: تلات موديلات بيصوّتوا: القديم + اتنين متدربين على الأوضاع الصعبة. الأول هو اللي شغال لوحده في الكاميرا
+    // نسخة 31: تلات موديلات بيصوّتوا: القديم + اتنين متدربين على الأوضاع الصعبة. الأول هو المتوازن
     private val sessions: List<OrtSession> = listOf("corners_mix.onnx", "corners_base.onnx", "corners_hard.onnx").map { f ->
         env.createSession(ctx.assets.open(f).use { it.readBytes() }, OrtSession.SessionOptions().apply { setIntraOpNumThreads(4) })
     }
@@ -65,11 +65,10 @@ class CornerNet(ctx: Context) {
 
     private fun points(c: FloatArray) = Array(4) { Point(c[it * 2].toDouble().coerceIn(0.0, 1.0), c[it * 2 + 1].toDouble().coerceIn(0.0, 1.0)) }
 
-    /** يرجّع (أركان TL,TR,BR,BL بالنِسَب، احتمال وجود مستند). [fast] للكاميرا المباشرة: موديل واحد */
+    /** يرجّع (أركان TL,TR,BR,BL بالنِسَب، احتمال وجود مستند). */
     @Synchronized
-    fun detect(src: Bitmap, fast: Boolean = false): Pair<Array<Point>, Float> {
+    fun detect(src: Bitmap): Pair<Array<Point>, Float> {
         val x = input(src)
-        if (fast) { val (c, p) = run(sessions[0], x); return Pair(if (c.size == 8) points(c) else arrayOf(), p) }
         val m = mirror(x)
         val votes = ArrayList<FloatArray>(); val scores = ArrayList<Float>()
         for (s in sessions) {

@@ -38,8 +38,6 @@ object PageStore {
     }
     private val loaded = CountDownLatch(1)
     private var ready = false
-    /** النماذج اتحملت (الكاميرا المباشرة بتستناها) */
-    fun modelsReady() = loaded.count == 0L
 
     fun init(ctx: Context) {
         if (ready) return

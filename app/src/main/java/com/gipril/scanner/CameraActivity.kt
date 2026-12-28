@@ -1,6 +1,5 @@
 package com.gipril.scanner
 
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -16,10 +15,6 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
-import android.graphics.Matrix
-import android.os.SystemClock
-import android.util.Log
-import java.util.concurrent.Executors
 
 /** تصوير متتالي: كل صورة بتدخل طابور التحسين في الخلفية فورًا وأنت تكمّل تصوير */
 class CameraActivity : AppCompatActivity() {
@@ -31,12 +26,6 @@ class CameraActivity : AppCompatActivity() {
     private lateinit var done: Button
     private lateinit var thumb: ImageView
     private lateinit var flashOverlay: View
-    private lateinit var hint: TextView
-    // نسخة 29: التصوير التلقائي
-    private var auto = true
-    private var liveOk = true
-    private val shot = AutoShot()
-    private val live = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,7 +37,7 @@ class CameraActivity : AppCompatActivity() {
         flashOverlay = View(this).apply { setBackgroundColor(Color.WHITE); alpha = 0f }
         root.addView(flashOverlay, FrameLayout.LayoutParams(-1, -1))
 
-        // أعلى: فلاش + تم
+        // أعلى: فلاش + ألوان + تم
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(12), d(12), d(12), d(12)) }
         val flash = Ui.bigButton(this, "⚡ فلاش: لأ", 0x88000000.toInt(), 15f)
         flash.setOnClickListener {
@@ -58,28 +47,16 @@ class CameraActivity : AppCompatActivity() {
         }
         top.addView(flash, Ui.lp(-2, d(48)))
         top.addView(View(this), Ui.lp(0, 1, 1f))
-        done = Ui.bigButton(this, "تم", Ui.GREEN, 17f)
-        done.setOnClickListener { finish() }
-        top.addView(done, Ui.lp(-2, d(48)))
-        // نسخة 29: تصوير تلقائي + ألوان
-        val opts = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(12), 0, d(12), d(8)) }
-        auto = Prefs.auto(this)
-        val autoBtn = Ui.bigButton(this, "", 0x88000000.toInt(), 15f)
-        fun autoText() { autoBtn.text = if (auto) "تصوير تلقائي: أيوه" else "تصوير تلقائي: لأ" }
-        autoText()
-        autoBtn.setOnClickListener {
-            if (!liveOk) { Toast.makeText(this, "التصوير التلقائي مش شغال على الموبايل ده", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
-            auto = !auto; Prefs.setAuto(this, auto); autoText()
-        }
-        opts.addView(autoBtn, Ui.lp(-2, d(48)))
-        opts.addView(View(this), Ui.lp(0, 1, 1f))
         val colorBtn = Ui.bigButton(this, "", 0x88000000.toInt(), 15f)
         fun colorText() { colorBtn.text = if (Prefs.color(this)) "ألوان" else "أبيض وأسود" }
         colorText()
         colorBtn.setOnClickListener { Prefs.setColor(this, !Prefs.color(this)); colorText() }
-        opts.addView(colorBtn, Ui.lp(-2, d(48)))
-        val head = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(top, Ui.lp(-1, -2)); addView(opts, Ui.lp(-1, -2)) }
-        root.addView(head, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        top.addView(colorBtn, Ui.lp(-2, d(48)))
+        top.addView(View(this), Ui.lp(0, 1, 1f))
+        done = Ui.bigButton(this, "تم", Ui.GREEN, 17f)
+        done.setOnClickListener { finish() }
+        top.addView(done, Ui.lp(-2, d(48)))
+        root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
         // أسفل: آخر صورة + زر التصوير
         val bottom = FrameLayout(this).apply { setPadding(d(20), d(16), d(20), d(28)) }
@@ -99,7 +76,7 @@ class CameraActivity : AppCompatActivity() {
         bottom.addView(shutter, FrameLayout.LayoutParams(d(84), d(84), Gravity.CENTER))
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
-        hint = TextView(this).apply {
+        val hint = TextView(this).apply {
             text = "خلي الورقة كلها جوه الكادر"; setTextColor(Color.WHITE); textSize = 14f
             setShadowLayer(4f, 0f, 0f, Color.BLACK); gravity = Gravity.CENTER
         }
@@ -125,60 +102,14 @@ class CameraActivity : AppCompatActivity() {
                     .build())
                 .build()
             provider.unbindAll()
-            val an = ImageAnalysis.Builder()
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                .setTargetRotation(windowManager.defaultDisplay.rotation)
-                .setResolutionSelector(ResolutionSelector.Builder()
-                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-                    .setResolutionStrategy(ResolutionStrategy(android.util.Size(640, 480),
-                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
-                    .build())
-                .build()
-            an.setAnalyzer(live) { im -> analyze(im) }
-            camera = try {
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pv, capture, an)
-            } catch (e: Exception) {
-                // موبايل كاميرته ماتقدرش على التلاتة مع بعض: نرجع للتصوير بالزرار زي الأول
-                Log.e("scanner", "live", e)
-                liveOk = false; auto = false; autoText()
-                provider.unbindAll()
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pv, capture)
-            }
+            camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pv, capture)
         }, ContextCompat.getMainExecutor(this))
     }
-
-    /** كل صورة من الكاميرا المباشرة: مكان الورقة، ولو ثابتة وواضحة نصوّر */
-    private fun analyze(im: ImageProxy) {
-        try {
-            if (!PageStore.modelsReady() || isFinishing) return
-            val raw = im.toBitmap(); val deg = im.imageInfo.rotationDegrees
-            val bmp = if (deg == 0) raw else Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, Matrix().apply { postRotate(deg.toFloat()) }, true)
-            val (q, sharp, look) = Processor.live(bmp)
-            if (bmp !== raw) bmp.recycle(); raw.recycle()
-            val st = shot.feed(q, sharp, look, SystemClock.elapsedRealtime())
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                hint.text = if (!auto) "خلي الورقة كلها جوه الكادر" else when (st) {
-                    AutoShot.State.NO_PAGE, AutoShot.State.OUTSIDE -> "خلي الورقة كلها جوه الكادر"
-                    AutoShot.State.FAR -> "قرّب شوية"
-                    AutoShot.State.TAKEN -> "اتصورت ✔ حط الورقة اللي بعدها"
-                    else -> "ثبّت إيدك"
-                }
-                if (st == AutoShot.State.SHOOT && auto) take()
-            }
-        } catch (e: Throwable) {
-            Log.e("scanner", "analyze", e)
-        } finally { im.close() }
-    }
-
-    override fun onDestroy() { live.shutdown(); super.onDestroy() }
 
     private fun take() {
         val cap = capture ?: return
         if (busy) return
         busy = true
-        shot.taken(SystemClock.elapsedRealtime())
         flashOverlay.animate().cancel(); flashOverlay.alpha = 0.7f
         flashOverlay.animate().alpha(0f).setDuration(250).start()
         val (id, file) = PageStore.newOrigFile()

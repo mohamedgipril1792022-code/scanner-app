@@ -218,6 +218,40 @@ object Whiten {
         m.release()
     }
 
+    /**
+     * نسخة 34: السواد اللي داخل من بره الورقة (ركبة، سجادة، شنطة) وواصل لحرف الصفحة بيتشال من الصورتين.
+     * الشريط المطبوع بعرض الصفحة (زي رأس شركة) بيتساب.
+     */
+    fun clearBlobs(g: Mat, look: Mat) {
+        val lg = gray(look)
+        val s = min(1.0, 900.0 / max(lg.cols(), lg.rows()))
+        val a = Mat(); Imgproc.resize(lg, a, Size(), s, s, Imgproc.INTER_AREA); lg.release()
+        val w = a.cols(); val h = a.rows()
+        Imgproc.threshold(a, a, 150.0, 255.0, Imgproc.THRESH_BINARY_INV)
+        // نسبة السواد حوالين كل نقطة: الكلام أقل من كده بكتير
+        val d = Mat(); Imgproc.blur(a, d, Size(17.0, 17.0))
+        Imgproc.threshold(d, d, 0.42 * 255, 255.0, Imgproc.THRESH_BINARY)
+        val lab = Mat(); val st = Mat(); val cen = Mat()
+        val n = Imgproc.connectedComponentsWithStats(d, lab, st, cen, 8, CvType.CV_32S); cen.release()
+        val kill = BooleanArray(n); var any = false
+        for (k in 1 until n) {
+            val x = st.get(k, 0)[0].toInt(); val y = st.get(k, 1)[0].toInt(); val cw = st.get(k, 2)[0].toInt(); val ch = st.get(k, 3)[0].toInt()
+            if (st.get(k, 4)[0] < 0.0006 * w * h) continue
+            if (x > 6 && y > 6 && x + cw < w - 6 && y + ch < h - 6) continue
+            if (cw > 0.5 * w && ch < 0.1 * h && ch < 0.25 * cw) continue
+            kill[k] = true; any = true
+        }
+        st.release()
+        if (any) {
+            val l = IntArray(w * h); lab.get(0, 0, l)
+            val m = Mat(h, w, CvType.CV_8U); m.put(0, 0, ByteArray(w * h) { if (kill[l[it]]) -1 else 0 })
+            Imgproc.dilate(m, m, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(19.0, 19.0)))
+            val full = Mat(); Imgproc.resize(m, full, look.size(), 0.0, 0.0, Imgproc.INTER_NEAREST); m.release()
+            look.setTo(Scalar.all(255.0), full); g.setTo(Scalar(255.0), full); full.release()
+        }
+        lab.release(); d.release(); a.release()
+    }
+
     /** الحتت اللي فرقها أكبر من الحد ولازقة في حرف الصورة */
     private fun touching(diff: Mat, thr: Double): Mat {
         val a = Mat(); Imgproc.threshold(diff, a, thr, 255.0, Imgproc.THRESH_BINARY)

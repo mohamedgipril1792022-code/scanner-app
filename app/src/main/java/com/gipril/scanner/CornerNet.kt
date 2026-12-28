@@ -17,8 +17,8 @@ import kotlin.math.hypot
  */
 class CornerNet(ctx: Context) {
     private val env = OrtEnvironment.getEnvironment()
-    // نسخة 31: تلات موديلات بيصوّتوا: القديم + اتنين متدربين على الأوضاع الصعبة. الأول هو المتوازن
-    private val sessions: List<OrtSession> = listOf("corners_mix.onnx", "corners_base.onnx", "corners_hard.onnx").map { f ->
+    // نسخة 34: تلات موديلات بيصوّتوا: المتوازن (الأول) + متدرّب على رزم الورق الملفوفة + متدرّب على الأوضاع الصعبة
+    private val sessions: List<OrtSession> = listOf("corners_mix.onnx", "corners_stack.onnx", "corners_hard.onnx").map { f ->
         env.createSession(ctx.assets.open(f).use { it.readBytes() }, OrtSession.SessionOptions().apply { setIntraOpNumThreads(4) })
     }
 

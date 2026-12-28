@@ -52,6 +52,8 @@ object PageStore {
                 OpenCVLoader.initLocal()
                 Processor.net = CornerNet(appCtx)
                 Processor.seg = Segmenter(appCtx)
+                try { Processor.up = UpNet(appCtx) } catch (e: Throwable) { Log.e("scanner", "up", e) }
+                try { Processor.lens = LensNet(appCtx) } catch (e: Throwable) { Log.e("scanner", "lens", e) }
             } catch (e: Throwable) { Log.e("scanner", "init", e) }
             loaded.countDown()
         }.start()

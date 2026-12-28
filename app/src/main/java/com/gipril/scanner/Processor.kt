@@ -25,6 +25,10 @@ import kotlin.math.min
 object Processor {
     lateinit var net: CornerNet
     lateinit var seg: Segmenter
+    /** ممكن يبقى null لو ماتحملش: نرجع للطريقة القديمة */
+    var up: UpNet? = null
+    /** نسخة 34: عدسة الأركان (اختياري) */
+    var lens: LensNet? = null
 
     // ---------- تحميل الصورة بالاتجاه الصحيح ----------
     fun loadOriented(f: File, maxSide: Int = 2400): Bitmap {
@@ -173,6 +177,54 @@ object Processor {
             Point((x1 + 1.0) / w, (y1 + 1.0) / h), Point(x0.toDouble() / w, (y1 + 1.0) / h))
     }
 
+    /**
+     * نسخة 34: كل ركن بنقص حواليه حتة (32% من طول الصورة) من نسخة 960، ونعكسها عشان كل الأركان تبقى زي «شمال فوق»،
+     * والعدسة تقول مكان الركن الصح. مرتين، ومابنحرّكش الركن غير لو هي متأكدة.
+     */
+    private fun refine(bmp: Bitmap, q0: Array<Point>): Array<Point> {
+        val net = lens ?: return q0
+        val img = Mat(); val bgr = Mat(); val part = Mat()
+        try {
+            val sc = 960.0 / max(bmp.width, bmp.height)
+            Utils.bitmapToMat(bmp, img); Imgproc.cvtColor(img, bgr, Imgproc.COLOR_RGBA2BGR); img.release()
+            Imgproc.resize(bgr, bgr, Size(), sc, sc, if (sc < 1) Imgproc.INTER_AREA else Imgproc.INTER_LINEAR)
+            val w = bgr.cols().toDouble(); val h = bgr.rows().toDouble()
+            val r = 0.16 * max(w, h); val k = 128 / (2 * r); val n = 128 * 128
+            val mu = doubleArrayOf(.406, .456, .485); val sd = doubleArrayOf(.225, .224, .229)
+            var q = Array(4) { Point(q0[it].x, q0[it].y) }
+            val px = ByteArray(n * 3); val x = FloatArray(4 * 3 * n)
+            repeat(2) {
+                for (i in 0 until 4) {
+                    val fx = i == 1 || i == 2; val fy = i >= 2
+                    val m = Mat(2, 3, CvType.CV_64F)
+                    m.put(0, 0, k, 0.0, 64 - k * q[i].x * w, 0.0, k, 64 - k * q[i].y * h)
+                    Imgproc.warpAffine(bgr, part, m, Size(128.0, 128.0), Imgproc.INTER_LINEAR, Core.BORDER_CONSTANT, Scalar(0.0, 0.0, 0.0)); m.release()
+                    part.get(0, 0, px)
+                    for (y in 0 until 128) for (xx in 0 until 128) {
+                        val s = ((if (fy) 127 - y else y) * 128 + (if (fx) 127 - xx else xx)) * 3
+                        for (c in 0 until 3) x[(i * 3 + c) * n + y * 128 + xx] = (((px[s + c].toInt() and 255) / 255.0 - mu[c]) / sd[c]).toFloat()
+                    }
+                }
+                val o = net.run(x)
+                q = Array(4) { i ->
+                    var b = 0; val z = i * 1024
+                    for (j in 0 until 1024) if (o[z + j] > o[z + b]) b = j
+                    val top = o[z + b]; var all = 0.0; var near = 0.0; var cx = 0.0; var cy = 0.0
+                    for (j in 0 until 1024) {
+                        val p = Math.exp((o[z + j] - top).toDouble()); all += p
+                        if (abs(j / 32 - b / 32) <= 3 && abs(j % 32 - b % 32) <= 3) { near += p; cx += p * (j % 32 + .5) / 32; cy += p * (j / 32 + .5) / 32 }
+                    }
+                    if (near / all <= 0.95) q[i] else {
+                        val dx = (cx / near - .5) * 2 * r * (if (i == 1 || i == 2) -1 else 1); val dy = (cy / near - .5) * 2 * r * (if (i >= 2) -1 else 1)
+                        Point((q[i].x + dx / w).coerceIn(0.0, 1.0), (q[i].y + dy / h).coerceIn(0.0, 1.0))
+                    }
+                }
+            }
+            val o = order(q.toList())
+            return if (plausible(o, bmp.width, bmp.height, 0.08)) o else q0
+        } catch (e: Throwable) { return q0 } finally { img.release(); bgr.release(); part.release() }
+    }
+
     fun detect(bmp: Bitmap): Array<Point> {
         val full = arrayOf(Point(0.0, 0.0), Point(1.0, 0.0), Point(1.0, 1.0), Point(0.0, 1.0))
         return try {
@@ -185,7 +237,7 @@ object Processor {
                 val (pts, score) = net.detect(bmp)
                 if (score > 0.5f && pts.size == 4) {
                     val o = order(pts.toList())
-                    if (plausible(o, bw, bh, 0.08)) cn = o
+                    if (plausible(o, bw, bh, 0.08)) cn = refine(bmp, o)
                 }
             } catch (e: Throwable) { }
             // 2) نموذج شكل الورقة
@@ -396,12 +448,74 @@ object Processor {
         return k
     }
 
+    /** نسخة 34: اللفة المطلوبة (مع الساعة) حسب الموديل، أو null لو الكلام قليل أو الموديل مش متأكد */
+    private fun upTurn(g: Mat): Int? {
+        val net = up ?: return null
+        try {
+            val s = 1000.0 / min(g.cols(), g.rows())
+            val a = Mat(); Imgproc.resize(g, a, Size(), s, s, Imgproc.INTER_AREA)
+            val n = 192; val step = 160
+            val list = ArrayList<Pair<Double, ByteArray>>()
+            var y = 0
+            while (y + n <= a.rows()) {
+                var x = 0
+                while (x + n <= a.cols()) {
+                    val b = ByteArray(n * n); val c = a.submat(y, y + n, x, x + n).clone(); c.get(0, 0, b); c.release()
+                    val dark = b.count { (it.toInt() and 255) < 140 } / (n * n).toDouble()
+                    // أغمق من كده يبقى مش كلام (ختم مليان أو سواد)
+                    if (dark > 0.015 && dark < 0.45) list.add(Pair(dark, b))
+                    x += step
+                }
+                y += step
+            }
+            a.release()
+            if (list.size < 3) return null
+            val top = list.sortedByDescending { it.first }.take(24)
+            val inp = FloatArray(top.size * n * n)
+            for ((k, p) in top.withIndex()) for (i in 0 until n * n) inp[k * n * n + i] = (255 - (p.second[i].toInt() and 255)) / 255f
+            val v = net.vote(inp, top.size)
+            val best = v.indices.maxByOrNull { v[it] }!!
+            val second = v.indices.filter { it != best }.maxOf { v[it] }
+            // مش متأكد: لو معدولة سيبها، غير كده الطريقة القديمة
+            if (v[best] - second < 0.7) return null
+            return (360 - 90 * best) % 360
+        } catch (e: Throwable) { return null }
+    }
+
+    /** الحبر من غير خطوط الجداول والبراويز */
+    private fun noRules(ink: Mat): Mat {
+        val a = Mat(); Imgproc.morphologyEx(ink, a, Imgproc.MORPH_OPEN, Mat.ones(1, 60, CvType.CV_8U))
+        val b = Mat(); Imgproc.morphologyEx(ink, b, Imgproc.MORPH_OPEN, Mat.ones(60, 1, CvType.CV_8U))
+        Core.max(a, b, a); b.release()
+        Imgproc.dilate(a, a, Mat.ones(5, 5, CvType.CV_8U))
+        val out = Mat(); Core.subtract(ink, a, out); a.release()
+        return out
+    }
+
+    /** نسخة 34: الكشوف والجداول كانت بتطلع بالجنب لأن خطوط الجدول بتلخبط العدّ. هنا بنبص على شكل الكلمات نفسها */
+    private fun sideways(ink: Mat): Boolean {
+        val b = noRules(ink)
+        Imgproc.dilate(b, b, Mat.ones(7, 7, CvType.CV_8U))
+        val lab = Mat(); val st = Mat(); val cen = Mat()
+        val n = Imgproc.connectedComponentsWithStats(b, lab, st, cen, 8, CvType.CV_32S)
+        b.release(); lab.release(); cen.release()
+        var hz = 0; var vt = 0
+        for (k in 1 until n) {
+            val w = st.get(k, Imgproc.CC_STAT_WIDTH)[0]; val h = st.get(k, Imgproc.CC_STAT_HEIGHT)[0]
+            if (min(w, h) < 10 || max(w, h) < 24) continue
+            if (w > 1.6 * h) hz++ else if (h > 1.6 * w) vt++
+        }
+        st.release()
+        return vt >= 20 && vt > 1.8 * hz
+    }
+
     /**
      * نسخة 18: التدوير التلقائي بقى حذر.
      * مبيقلبش الصفحة 180 أبداً (الصور من الكاميرا بتبقى معدولة، والتخمين كان بيغلط في الكلام العربي).
      * وبيلف 90 بس لو الكلام كله واضح إنه رأسي (أربع سطور على الأقل)، مش صفحة فيها سطر أو اتنين.
      */
     fun autoRotateDeg(g: Mat, small: Boolean = false): Int {
+        upTurn(g)?.let { return it }
         val s = 1000.0 / g.cols()
         val sm = Mat(); Imgproc.resize(g, sm, Size(), s, s, Imgproc.INTER_AREA)
         val ink = Mat()
@@ -409,8 +523,9 @@ object Processor {
         sm.release()
         val ink90 = Mat(); Core.rotate(ink, ink90, Core.ROTATE_90_CLOCKWISE)
         val l0 = countLines(ink); val l90 = countLines(ink90)
-        val rot90 = l90 >= 4 && l90 > 1.5 * l0 && linesScore(ink90) > linesScore(ink) * 1.15
-        val up = if (rot90) upDownScore(ink90) else 0.0
+        val side = sideways(ink)
+        val rot90 = side || (l90 >= 4 && l90 > 1.5 * l0 && linesScore(ink90) > linesScore(ink) * 1.15)
+        val up = if (!rot90) 0.0 else if (side) { val c = noRules(ink90); val u = upDownScore(c); c.release(); u } else upDownScore(ink90)
         ink.release(); ink90.release()
         // نسخة 27: كارت صغير في الصورة (زي البطاقة) شكله بالعرض دايمًا: لو طالع بالطول بنلفه
         val ar = g.rows().toDouble() / g.cols()
@@ -1690,6 +1805,7 @@ object Processor {
         val rl = rotateBy(look, deg); if (rl !== look) look.release(); look = rl
         clean(0.03)
         Whiten.clearEdges(g, look)
+        Whiten.clearBlobs(g, look)
         // نسخة 24: الصفحة تبان للمستخدم من هنا وهي لسه بتتعدل في الخلفية
         if (preview != null) try { preview(look) } catch (_: Throwable) {}
         // نسخة 23: تعديل الميل والسطور على نسخة صغيرة، وتعديل واحد بالحجم الكامل، والقص على الورقة نفسها

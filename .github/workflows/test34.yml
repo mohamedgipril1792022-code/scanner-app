@@ -1,6 +1,6 @@
-name: Build test 33 APK
+name: Build test 34 APK
 
-# النسخة التجريبية (33): بتتبني من الفرع ده بس وبتنزل في إصدار تجريبي لوحده
+# النسخة التجريبية (34): بتتبني من الفرع ده بس وبتنزل في إصدار تجريبي لوحده
 # (الإصدار «latest» اللي البرنامج بيحدّث منه مش بيتلمس)
 on:
   push:
@@ -27,18 +27,18 @@ jobs:
           mkdir -p app/src/main/assets
           curl -L --fail -o app/src/main/assets/u2netp.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
           echo "8e83ca70e441ab06c318d82300c84806  app/src/main/assets/u2netp.onnx" | md5sum -c
-      # رقم البناء 77: أعلى من الرسمية 26 (70) والتجريبية 27 (71) و28 (72) و29 (73) و30 (74) و31 (75) و32 (76) عشان تتركب فوقها من غير ما تمسح البرنامج
+      # رقم البناء 78: أعلى من الرسمية 26 (70) والتجريبية 27 (71) و28 (72) و29 (73) و30 (74) و31 (75) و32 (76) و33 (77) عشان تتركب فوقها من غير ما تمسح البرنامج
       - name: Build
-        run: gradle assembleRelease -Pvc=77 --stacktrace
+        run: gradle assembleRelease -Pvc=78 --stacktrace
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk Scanner-test33.apk
+        run: cp app/build/outputs/apk/release/app-release.apk Scanner-test34.apk
       - name: Publish test release (not latest)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: test33
+          tag_name: test34
           target_commitish: ${{ github.sha }}
-          name: "My Scanner 33 - نسخة تجريبية"
-          body: "نسخة 33 التجريبية: اتشال التصوير التلقائي والمربع اللي كان حوالين الورقة، والتصوير بالزرار بس. الذكاء الاصطناعي في القص وإصلاح الظل والألوان موجودين زي 31. الإصدار الرسمي latest لسه على نسخة 26."
+          name: "My Scanner 34 - نسخة تجريبية"
+          body: "نسخة 34 التجريبية: قص أدق على رزم الورق (عدسة بتراجع كل ركن من قريب)، وعدل الصفحة المقلوبة أو اللي بالجنب لوحدها، ومسح السواد من حواف الصفحة. الإصدار الرسمي latest لسه على نسخة 26."
           prerelease: true
           make_latest: false
-          files: Scanner-test33.apk
+          files: Scanner-test34.apk

@@ -208,7 +208,8 @@ object Processor {
             val c = cn
             if (c != null) {
                 val mm = mq ?: return c
-                if (normArea(mm) > 1.3 * normArea(c) && contains(mm, c)) return mm
+                // نسخة 31: كانت 1.3، وكانت بتاخد الرزمة كلها بدل الورقة اللي فوق
+                if (normArea(mm) > 2.0 * normArea(c) && contains(mm, c)) return mm
                 // نسخة 22: مبقيناش نوسّع ناحية نموذج الشكل (كان بيدخّل الورق اللي تحت)؛ الحرف المقصوص بيتصلح بـ fitToPrint
                 return c
             }
@@ -242,7 +243,7 @@ object Processor {
      * القص النهائي مش بيعتمد عليه، بيتحسب من الصورة الكبيرة زي ما هو.
      */
     fun live(bmp: Bitmap): Triple<FloatArray?, Double, IntArray> {
-        val (pts, score) = net.detect(bmp)
+        val (pts, score) = net.detect(bmp, fast = true)
         var q: FloatArray? = null
         if (score > 0.5f && pts.size == 4) {
             val o = order(pts.toList())

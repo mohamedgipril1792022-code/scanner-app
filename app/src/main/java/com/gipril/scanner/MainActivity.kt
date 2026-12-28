@@ -62,9 +62,11 @@ class MainActivity : AppCompatActivity() {
             isFocusable = true
         }
         ver.setOnClickListener {
+            val n = Corrections.count(this@MainActivity)
             AlertDialog.Builder(this@MainActivity)
                 .setMessage(Ui.ar("النسخة ${BuildConfig.VERSION_NO} اتعملت يوم ") + Ui.dateText(BuildConfig.BUILD_DATE))
                 .setPositiveButton("فحص التحديث") { _, _ -> Updater.check(this@MainActivity, false) }
+                .setNeutralButton(Ui.ar("تصحيحاتي ($n)")) { _, _ -> correctionsDialog() }
                 .setNegativeButton("تمام", null).show()
         }
         top.addView(ver)
@@ -185,6 +187,24 @@ class MainActivity : AppCompatActivity() {
         handleIncoming(intent)
         Updater.check(this, true)
         monthlyCheck()
+    }
+
+    /** نسخة 28: تصحيحات الأركان المحفوظة: تبعتها أو تمسحها */
+    private fun correctionsDialog() {
+        val n = Corrections.count(this)
+        if (n == 0) {
+            AlertDialog.Builder(this).setMessage("مفيش تصحيحات محفوظة لسه.\nكل ما تعدّل أركان صفحة وتدوس «تطبيق»، التصحيح بيتحفظ هنا على الموبايل بس.")
+                .setPositiveButton("تمام", null).show(); return
+        }
+        AlertDialog.Builder(this)
+            .setMessage(Ui.ar("عندك $n تصحيح محفوظ على الموبايل بس.\n«ابعت تصحيحاتي» بيجمعهم في ملف واحد تبعته، وبعد ما تبعته تقدر تمسحهم."))
+            .setPositiveButton("ابعت تصحيحاتي") { _, _ -> Corrections.share(this) }
+            .setNeutralButton("امسحهم") { _, _ ->
+                AlertDialog.Builder(this).setMessage("تمسح التصحيحات المحفوظة؟")
+                    .setPositiveButton("امسح") { _, _ -> Corrections.clear(this); toast("اتمسحوا") }
+                    .setNegativeButton("لأ", null).show()
+            }
+            .setNegativeButton("رجوع", null).show()
     }
 
     private val pickImages = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetMultipleContents()) { uris ->

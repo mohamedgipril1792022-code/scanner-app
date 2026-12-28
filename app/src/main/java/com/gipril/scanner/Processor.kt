@@ -237,6 +237,28 @@ object Processor {
         } catch (e: Throwable) { full }
     }
 
+    /**
+     * نسخة 29: كشف سريع للكاميرا المباشرة (نموذج الأركان بس) + وضوح الصورة + صورة مصغرة 24×32 للمقارنة.
+     * القص النهائي مش بيعتمد عليه، بيتحسب من الصورة الكبيرة زي ما هو.
+     */
+    fun live(bmp: Bitmap): Triple<FloatArray?, Double, IntArray> {
+        val (pts, score) = net.detect(bmp)
+        var q: FloatArray? = null
+        if (score > 0.5f && pts.size == 4) {
+            val o = order(pts.toList())
+            if (plausible(o, bmp.width, bmp.height, 0.08)) q = FloatArray(8) { (if (it % 2 == 0) o[it / 2].x else o[it / 2].y).toFloat() }
+        }
+        val rgba = Mat(); Utils.bitmapToMat(bmp, rgba)
+        val g = Mat(); Imgproc.cvtColor(rgba, g, Imgproc.COLOR_RGBA2GRAY); rgba.release()
+        val mid = g.submat(g.rows() / 4, g.rows() * 3 / 4, g.cols() / 4, g.cols() * 3 / 4)
+        val lap = Mat(); Imgproc.Laplacian(mid, lap, CvType.CV_16S, 3, 1.0, 0.0); mid.release()
+        val mu = MatOfDouble(); val sd = MatOfDouble(); Core.meanStdDev(lap, mu, sd); lap.release()
+        val dev = sd.get(0, 0)[0]; mu.release(); sd.release()
+        val t = Mat(); Imgproc.resize(g, t, Size(24.0, 32.0), 0.0, 0.0, Imgproc.INTER_AREA); g.release()
+        val b = ByteArray(24 * 32); t.get(0, 0, b); t.release()
+        return Triple(q, dev * dev, IntArray(b.size) { b[it].toInt() and 255 })
+    }
+
     fun order(p: List<Point>): Array<Point> {
         val tl = p.minBy { it.x + it.y }; val br = p.maxBy { it.x + it.y }
         val tr = p.minBy { it.y - it.x }; val bl = p.maxBy { it.y - it.x }
@@ -299,11 +321,12 @@ object Processor {
     // ---------- مطّ لمستطيل ----------
     private fun dist(a: Point, b: Point) = sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
 
-    fun warp(img: Mat, q: Array<Point>): Mat {
+    fun warp(img: Mat, q: Array<Point>, snapA4: Boolean = true): Mat {
         val (tl, tr, br, bl) = q
         val w = max(dist(tr, tl), dist(br, bl)).toInt()
         var h = max(dist(bl, tl), dist(br, tr)).toInt()
-        if (abs(h.toDouble() / w - 1.414) < 0.18) h = (w * 1.414).toInt()   // مقاس A4
+        // مقاس A4 (نسخة 27: مش للكروت الصغيرة زي البطاقة، كانت بتتمط)
+        if (snapA4 && abs(h.toDouble() / w - 1.414) < 0.18) h = (w * 1.414).toInt()
         val src = MatOfPoint2f(tl, tr, br, bl)
         val dst = MatOfPoint2f(Point(0.0, 0.0), Point(w.toDouble(), 0.0), Point(w.toDouble(), h.toDouble()), Point(0.0, h.toDouble()))
         val mtx = Imgproc.getPerspectiveTransform(src, dst)
@@ -399,7 +422,7 @@ object Processor {
      * مبيقلبش الصفحة 180 أبداً (الصور من الكاميرا بتبقى معدولة، والتخمين كان بيغلط في الكلام العربي).
      * وبيلف 90 بس لو الكلام كله واضح إنه رأسي (أربع سطور على الأقل)، مش صفحة فيها سطر أو اتنين.
      */
-    fun autoRotateDeg(g: Mat): Int {
+    fun autoRotateDeg(g: Mat, small: Boolean = false): Int {
         val s = 1000.0 / g.cols()
         val sm = Mat(); Imgproc.resize(g, sm, Size(), s, s, Imgproc.INTER_AREA)
         val ink = Mat()
@@ -410,6 +433,16 @@ object Processor {
         val rot90 = l90 >= 4 && l90 > 1.5 * l0 && linesScore(ink90) > linesScore(ink) * 1.15
         val up = if (rot90) upDownScore(ink90) else 0.0
         ink.release(); ink90.release()
+        // نسخة 27: كارت صغير في الصورة (زي البطاقة) شكله بالعرض دايمًا: لو طالع بالطول بنلفه
+        val ar = g.rows().toDouble() / g.cols()
+        val card = small && !rot90 && ar in 1.45..1.75
+        if (card) {
+            val k = Mat(); Imgproc.resize(g, k, Size(), s, s, Imgproc.INTER_AREA)
+            val ik = Mat(); Imgproc.adaptiveThreshold(k, ik, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0); k.release()
+            val i9 = Mat(); Core.rotate(ik, i9, Core.ROTATE_90_CLOCKWISE); ik.release()
+            val u = upDownScore(i9); i9.release()
+            return if (u < 0) 270 else 90
+        }
         return when {
             !rot90 -> 0
             up < 0 -> 270
@@ -845,7 +878,7 @@ object Processor {
     }
 
     /** نسخة 26: شريط غامق على حرف الصفحة (مكتب أو ملف تحت الورقة) بيتشال: عمود أغلبه غامق مش ورق */
-    fun trimDark(g: Mat): Mat {
+    fun trimDark(g: Mat): Rect? {
         val w = g.cols(); val h = g.rows()
         val s = 600.0 / max(w, h)
         val sm = Mat(); Imgproc.resize(g, sm, Size(), s, s, Imgproc.INTER_AREA)
@@ -861,10 +894,10 @@ object Processor {
             return if (k >= 0.01 * n) k else 0
         }
         val l = cut(cv, false); val r = cut(cv, true); val t = cut(rv, false); val b = cut(rv, true)
-        if (l + r + t + b == 0) return g
+        if (l + r + t + b == 0) return null
         val x0 = (l / s).toInt(); val x1 = w - (r / s).toInt(); val y0 = (t / s).toInt(); val y1 = h - (b / s).toInt()
-        if (x1 - x0 < 0.6 * w || y1 - y0 < 0.6 * h) return g
-        return g.submat(y0, y1, x0, x1).clone()
+        if (x1 - x0 < 0.6 * w || y1 - y0 < 0.6 * h) return null
+        return Rect(x0, y0, x1 - x0, y1 - y0)
     }
 
     /** آخر خطوة: الإطار المطبوع أو حدود الجدول يمين وشمال يبقوا رأسيين بالظبط */
@@ -1099,7 +1132,8 @@ object Processor {
      * تعديل الصفحة كلها: هامش أبيض 25% عشان التعديل مايزقّش حاجة برّا، الخطوات على نسخة عرضها ~1000،
      * وفي الآخر تعديل واحد بالحجم الكامل والقص على الورقة نفسها (أي حاجة برّاها بتبيض).
      */
-    private fun straightenPage(page: Mat): Mat {
+    /** بترجّع الصفحة بعد التعديل، و[look] (شكل الصفحة النهائي) بنفس التعديل بالظبط */
+    private fun straightenPage(page: Mat, look: Mat): Pair<Mat, Mat> {
         val w = page.cols(); val h = page.rows()
         val p = (0.25 * w).toInt()
         val s0 = 1000.0 / (w + 2 * p)
@@ -1141,12 +1175,14 @@ object Processor {
         geo.mx.release(); geo.my.release(); geo.valid.release()
         val out = Mat()
         Imgproc.remap(page, out, fx, fy, Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar(255.0))
+        val lk = Mat()
+        Imgproc.remap(look, lk, fx, fy, Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, Scalar.all(255.0))
         val ix = Mat(); Core.inRange(fx, Scalar(-0.5), Scalar(w - 0.5), ix)
         val iy = Mat(); Core.inRange(fy, Scalar(-0.5), Scalar(h - 0.5), iy)
         Core.bitwise_and(ix, iy, ix); Core.bitwise_not(ix, ix)
-        out.setTo(Scalar(255.0), ix)
+        out.setTo(Scalar(255.0), ix); lk.setTo(Scalar.all(255.0), ix)
         ix.release(); iy.release(); fx.release(); fy.release()
-        return out
+        return Pair(out, lk)
     }
 
     // ---------- نسخة 23: تعديل السطور المتعرجة (ورق مطوي/متني أو متصور بزاوية) ----------
@@ -1371,7 +1407,8 @@ object Processor {
      * وبرّاه بعد فاصل أبيض خطوط مايلة طويلة وكلام (برواز وكلام الورقة اللي تحت)، بنقص بعد البرواز بهامش صغير.
      * لو مفيش فاصل أبيض (يعني اللي بره جزء من نفس الورقة) أو مفيش خطوط مايلة، مبنقصش.
      */
-    fun trimEdges(gray: Mat): Mat {
+    /** null = مفيش قص */
+    fun trimEdges(gray: Mat): Rect? {
         val w0 = gray.cols(); val h0 = gray.rows(); val s = 1000.0 / max(w0, h0)
         val g = Mat(); Imgproc.resize(gray, g, Size(), s, s, Imgproc.INTER_AREA)
         val w = g.cols(); val h = g.rows()
@@ -1430,13 +1467,13 @@ object Processor {
         val cut = IntArray(4) { -1 }
         for (sd in 0 until 2) cut[sd] = pick(sd) ?: -1   // شمال ويمين بس: فوق وتحت بيبقى فيهم كلام من نفس الورقة
         ink.release()
-        if (cut.all { it < 0 }) return gray
+        if (cut.all { it < 0 }) return null
         val x0 = if (cut[0] >= 0) (cut[0] / s).toInt() else 0
         val x1 = if (cut[1] >= 0) (cut[1] / s).toInt() else w0
         val y0 = if (cut[2] >= 0) (cut[2] / s).toInt() else 0
         val y1 = if (cut[3] >= 0) (cut[3] / s).toInt() else h0
-        if (x1 - x0 < 0.6 * w0 || y1 - y0 < 0.6 * h0) return gray
-        return gray.submat(y0, y1, x0, x1).clone()
+        if (x1 - x0 < 0.6 * w0 || y1 - y0 < 0.6 * h0) return null
+        return Rect(x0, y0, x1 - x0, y1 - y0)
     }
 
     /** نسبة الحتة اللي هتدخل بالتوسيع اللي لونها زي حرف الصفحة من جوه */
@@ -1559,14 +1596,61 @@ object Processor {
      * manual != null يعني المستخدم عدّل الأركان بنفسه.
      * rotation != null يعني المستخدم لف الصفحة بنفسه: نستخدم لفته ومنشغّلش التدوير التلقائي.
      */
-    fun process(orig: File, outFile: File, manual: Array<Point>?, rotation: Int? = null, preview: ((Mat) -> Unit)? = null): Result {
+    fun process(orig: File, outFile: File, manual: Array<Point>?, rotation: Int? = null, color: Boolean = false, preview: ((Mat) -> Unit)? = null): Result {
         return try {
-            processAt(orig, outFile, manual, rotation, maxSide(), preview)
+            processAt(orig, outFile, manual, rotation, color, maxSide(), preview)
         } catch (e: OutOfMemoryError) {
             // ذاكرة قليلة: نجرب تاني بدقة أقل بدل ما الصفحة تفضل فاشلة
             System.gc()
-            processAt(orig, outFile, manual, rotation, maxSide() / 2, preview)
+            processAt(orig, outFile, manual, rotation, color, maxSide() / 2, preview)
         }
+    }
+
+    /**
+     * نسخة 27: لو ورقة تانية نايمة على طرف الصفحة (مقلوبة أو مكرمشة)، الأركان بتمسك حرفها،
+     * فيطلع حرف واحد مايل جامد في نص الكلام وهو مش ماشي مع الحرف اللي قصاده.
+     * لو حرفين متقابلين ماشيين مع بعض والاتنين التانيين لأ، الحرف الشاذ بيتعدل يبقى موازي للي قصاده
+     * من عند الركن اللي بره أكتر (عشان مانقصش كلام).
+     */
+    private fun fixOddEdge(q: Array<Point>, bw: Int, bh: Int): Array<Point> {
+        val P = Array(4) { Point(q[it].x * bw, q[it].y * bh) }   // فوق-شمال، فوق-يمين، تحت-يمين، تحت-شمال
+        fun ang(a: Point, b: Point) = Math.toDegrees(Math.atan2(b.y - a.y, b.x - a.x))
+        fun angV(a: Point, b: Point) = Math.toDegrees(Math.atan2(b.x - a.x, b.y - a.y))
+        val at = ang(P[0], P[1]); val ab = ang(P[3], P[2]); val al = angV(P[0], P[3]); val ar = angV(P[1], P[2])
+        fun cross(a1: Point, a2: Point, b1: Point, b2: Point): Point? {
+            val d = (a2.x - a1.x) * (b2.y - b1.y) - (a2.y - a1.y) * (b2.x - b1.x)
+            if (abs(d) < 1e-9) return null
+            val t = ((b1.x - a1.x) * (b2.y - b1.y) - (b1.y - a1.y) * (b2.x - b1.x)) / d
+            return Point(a1.x + t * (a2.x - a1.x), a1.y + t * (a2.y - a1.y))
+        }
+        val out = P.map { Point(it.x, it.y) }.toTypedArray()
+        // المنظور العادي (الموبايل مايل) بيخلّي الحرفين المتقابلين مايلين عكس بعض بنفس القدر؛ الحرف الشاذ مش كده
+        if (abs(at - ab) > 8 && abs(at + ab) > 8 && abs(al - ar) < 3) {
+            val exp = -(al + ar) / 2   // ميل الحرف الأفقي المتوقع من الحرفين الرأسيين
+            val topBad = abs(at - exp) > abs(ab - exp)
+            val (good0, good1) = if (topBad) P[3] to P[2] else P[0] to P[1]
+            val dx = good1.x - good0.x; val dy = good1.y - good0.y
+            // الركن اللي بره أكتر: فوق = الأعلى، تحت = الأوطى (بالنسبة لاتجاه الحرف السليم)
+            val c0 = if (topBad) P[0] else P[3]; val c1 = if (topBad) P[1] else P[2]
+            fun off(c: Point) = (c.y - good0.y) * dx - (c.x - good0.x) * dy
+            val far = if (topBad) (if (off(c0) < off(c1)) c0 else c1) else (if (off(c0) > off(c1)) c0 else c1)
+            val f2 = Point(far.x + dx, far.y + dy)
+            val nl = cross(far, f2, P[0], P[3]) ?: return q; val nr = cross(far, f2, P[1], P[2]) ?: return q
+            if (topBad) { out[0] = nl; out[1] = nr } else { out[3] = nl; out[2] = nr }
+        } else if (abs(al - ar) > 8 && abs(al + ar) > 8 && abs(at - ab) < 3) {
+            val exp = -(at + ab) / 2
+            val leftBad = abs(al - exp) > abs(ar - exp)
+            val (good0, good1) = if (leftBad) P[1] to P[2] else P[0] to P[3]
+            val dx = good1.x - good0.x; val dy = good1.y - good0.y
+            val c0 = if (leftBad) P[0] else P[1]; val c1 = if (leftBad) P[3] else P[2]
+            fun off(c: Point) = (c.x - good0.x) * dy - (c.y - good0.y) * dx
+            val far = if (leftBad) (if (off(c0) < off(c1)) c0 else c1) else (if (off(c0) > off(c1)) c0 else c1)
+            val f2 = Point(far.x + dx, far.y + dy)
+            val nt = cross(far, f2, P[0], P[1]) ?: return q; val nb = cross(far, f2, P[3], P[2]) ?: return q
+            if (leftBad) { out[0] = nt; out[3] = nb } else { out[1] = nt; out[2] = nb }
+        } else return q
+        val r = Array(4) { Point((out[it].x / bw).coerceIn(0.0, 1.0), (out[it].y / bh).coerceIn(0.0, 1.0)) }
+        return if (plausible(r, bw, bh, 0.08)) r else q
     }
 
     private fun isFullFrame(q: Array<Point>) =
@@ -1587,7 +1671,7 @@ object Processor {
      *    بيتعدل لمستطيل بالسطور وبالإطار المطبوع — رجعت الخطوة دي بعد ما شلناها في 17
      * 4) القص على الكلام بهامش واسع، ومبيقصش لو الكلام قليل
      */
-    private fun processAt(orig: File, outFile: File, manual: Array<Point>?, rotation: Int?, side: Int, preview: ((Mat) -> Unit)?): Result {
+    private fun processAt(orig: File, outFile: File, manual: Array<Point>?, rotation: Int?, color: Boolean, side: Int, preview: ((Mat) -> Unit)?): Result {
         val bmp = loadOriented(orig, side)
         val digital = if (manual == null) try { digitalPage(bmp) } catch (e: Throwable) { null } else null
         var q = manual?.let { order(it.toList()) } ?: digital ?: detect(bmp)
@@ -1596,26 +1680,47 @@ object Processor {
         bmp.recycle()
         // نسخة 22: مفيش توسيع ثابت للأركان (كان بيدخّل الورق اللي تحت)؛ بنوسّع بس الناحية اللي قاصّة كلام
         if (manual == null && digital == null && !isFullFrame(q)) q = fitToPrint(rgba, q)
+        if (manual == null && digital == null) q = fixOddEdge(q, bw, bh)
         val qa = Array(4) { Point(q[it].x * bw, q[it].y * bh) }
-        // نسخة 23: الصورة بتتحول رمادي الأول وبعدين تتمط (لون واحد بدل 4، أسرع وأخف على الذاكرة)
-        val gray0 = Mat(); Imgproc.cvtColor(rgba, gray0, Imgproc.COLOR_RGBA2GRAY); rgba.release()
-        val warped = warp(gray0, qa); gray0.release()
-        val enh = enhance(warped); warped.release()
+        // نسخة 23: الصورة بتتحول رمادي الأول وبعدين تتمط (لون واحد بدل 4، أسرع وأخف على الذاكرة). الألوان بس لو مطلوبة
+        val small = manual == null && digital == null && normArea(q) < 0.3
+        val gray0 = Mat(); Imgproc.cvtColor(rgba, gray0, Imgproc.COLOR_RGBA2GRAY)
+        val wg = warp(gray0, qa, !small); gray0.release()
+        val warped = if (color) {
+            Imgproc.cvtColor(rgba, rgba, Imgproc.COLOR_RGBA2BGR); warp(rgba, qa, !small)
+        } else wg
+        rgba.release()
+        // نسخة 29: صورتين ماشيين مع بعض: g (التبييض القديم) بيتحسب عليها القص والميل زي ما كانوا بالظبط،
+        // وlook (التبييض الجديد، رمادي أو ألوان) هي اللي بتتحفظ، وبياخد نفس كل خطوة
+        val enh = enhance(wg); if (warped !== wg) wg.release()
+        val sized = Mat(); Imgproc.resize(warped, sized, enh.size(), 0.0, 0.0, if (enh.cols() > warped.cols()) Imgproc.INTER_CUBIC else Imgproc.INTER_AREA); warped.release()
+        val white = Whiten.apply(sized); sized.release()
         var g = trim(enh, 0.006); enh.release()
-        val deg = rotation ?: autoRotateDeg(g)
+        var look = trim(white, 0.006); white.release()
+        fun clean(band: Double) {
+            val c = edgeClean(g, band); if (c === g) return
+            val m = Mat(); Core.compare(c, g, m, Core.CMP_NE)
+            look.setTo(Scalar.all(255.0), m); m.release(); g.release(); g = c
+        }
+        fun cut(r: Rect?) {
+            if (r == null) return
+            val a = g.submat(r).clone(); g.release(); g = a
+            val b = look.submat(r).clone(); look.release(); look = b
+        }
+        val deg = rotation ?: autoRotateDeg(g, small)
         val rot = rotateBy(g, deg); if (rot !== g) g.release(); g = rot
-        val cl = edgeClean(g, 0.03); if (cl !== g) g.release(); g = cl
+        val rl = rotateBy(look, deg); if (rl !== look) look.release(); look = rl
+        clean(0.03)
+        Whiten.clearEdges(g, look)
         // نسخة 24: الصفحة تبان للمستخدم من هنا وهي لسه بتتعدل في الخلفية
-        if (preview != null) try { preview(g) } catch (_: Throwable) {}
+        if (preview != null) try { preview(look) } catch (_: Throwable) {}
         // نسخة 23: تعديل الميل والسطور على نسخة صغيرة، وتعديل واحد بالحجم الكامل، والقص على الورقة نفسها
-        val sp = straightenPage(g); g.release(); g = sp
-        val tr = trimEdges(g); if (tr !== g) { g.release(); g = tr }
-        val td = trimDark(g); if (td !== g) { g.release(); g = td }
-        val ec = edgeClean(g, 0.02); if (ec !== g) g.release(); g = ec
-        // نسخة 24: في الآخر بس (عشان التعديل يفضل زي 23): الحروف الباهتة تغمق، وتوضيح خفيف، وجودة حفظ أعلى
-        val lut = Mat(1, 256, CvType.CV_8U)
-        lut.put(0, 0, ByteArray(256) { (255.0 * Math.pow(it / 255.0, 1.4) + 0.5).toInt().toByte() })
-        Core.LUT(g, lut, g); lut.release()
+        val (sp, sl) = straightenPage(g, look); g.release(); look.release(); g = sp; look = sl
+        cut(trimEdges(g))
+        cut(trimDark(g))
+        clean(0.02)
+        g.release(); g = look
+        // توضيح خفيف في الآخر
         val bl = Mat(); Imgproc.GaussianBlur(g, bl, Size(0.0, 0.0), 1.0)
         Core.addWeighted(g, 1.6, bl, -0.6, 0.0, g); bl.release()
         val tmp = File(outFile.path + ".tmp.jpg")

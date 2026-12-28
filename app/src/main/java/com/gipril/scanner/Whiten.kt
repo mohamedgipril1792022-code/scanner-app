@@ -1,0 +1,179 @@
+package com.gipril.scanner
+
+import org.opencv.core.Core
+import org.opencv.core.CvType
+import org.opencv.core.Mat
+import org.opencv.core.Scalar
+import org.opencv.core.Size
+import org.opencv.imgproc.Imgproc
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * نسخة 29: تبييض الورقة من غير ما الختم المليان أو التوقيع التخين يتمسحوا (منقول من برنامج «سطر»).
+ * الفكرة: لون الورق بيتقدّر من الورق بس، والحبر بيتشال من الحساب. شغال على رمادي أو ألوان (BGR).
+ */
+object Whiten {
+    private const val WHITE = 0.92
+    private const val GAMMA = 1.25
+    /** قد إيه لون الورق القريب من الأبيض بيتحيّد (عشان الاصفرار يروح ولون الختم يفضل) */
+    private const val NEUTRAL = 0.85
+
+    private fun gray(m: Mat): Mat {
+        val g = Mat()
+        if (m.channels() == 1) m.copyTo(g) else Imgproc.cvtColor(m, g, Imgproc.COLOR_BGR2GRAY)
+        return g
+    }
+
+    private fun rep(m: Mat, c: Int): Mat {
+        val o = Mat()
+        if (c == 1) m.copyTo(o) else Core.merge(List(c) { m }, o)
+        return o
+    }
+
+    private fun small(m: Mat, side: Double): Mat {
+        val s = min(1.0, side / max(m.cols(), m.rows()))
+        val o = Mat()
+        Imgproc.resize(m, o, Size(max(8.0, Math.rint(m.cols() * s)), max(8.0, Math.rint(m.rows() * s))), 0.0, 0.0, Imgproc.INTER_AREA)
+        return o
+    }
+
+    /** تقدير أولي: أفتح لون حوالين كل نقطة */
+    private fun rough(sm: Mat): Mat {
+        val ks = max(5, (max(sm.cols(), sm.rows()) / 45.0).roundToInt()) or 1
+        val k = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(ks.toDouble(), ks.toDouble()))
+        val b = Mat(); Imgproc.dilate(sm, b, k); k.release()
+        Imgproc.medianBlur(b, b, min(ks, 9) or 1)
+        Imgproc.GaussianBlur(b, b, Size(ks * 2.0 + 1, ks * 2.0 + 1), 0.0)
+        return b
+    }
+
+    /** لون الورق في كل حتة، من غير الحبر */
+    private fun paper(img: Mat): Mat {
+        val sm = small(img, 700.0)
+        val c = sm.channels()
+        val r0 = rough(sm)
+        val f = Mat(); sm.convertTo(f, CvType.CV_32F)
+        var bg = Mat(); r0.convertTo(bg, CvType.CV_32F); r0.release()
+        val g = gray(f)
+        val sig = max(sm.cols(), sm.rows()) / 30.0
+        sm.release()
+        val ek = Mat.ones(5, 5, CvType.CV_8U)
+        repeat(2) {
+            val bgg = gray(bg); Core.max(bgg, Scalar(1.0), bgg)
+            val w = Mat(); Core.divide(g, bgg, w); bgg.release()
+            Imgproc.threshold(w, w, 0.88, 1.0, Imgproc.THRESH_BINARY)
+            Imgproc.erode(w, w, ek)
+            val den = Mat(); Imgproc.GaussianBlur(w, den, Size(0.0, 0.0), sig)
+            val w3 = rep(w, c); w.release()
+            val num = Mat(); Core.multiply(f, w3, num); w3.release()
+            Imgproc.GaussianBlur(num, num, Size(0.0, 0.0), sig)
+            val d = Mat(); Core.max(den, Scalar(1e-3), d)
+            val d3 = rep(d, c); d.release()
+            Core.divide(num, d3, num); d3.release()
+            // المكان اللي مفيش حواليه ورق كفاية يفضل على التقدير الأولي
+            Core.multiply(den, Scalar(1 / 0.15), den); Core.min(den, Scalar(1.0), den)
+            val a = rep(den, c); den.release()
+            val ia = Mat(); a.convertTo(ia, -1, -1.0, 1.0)
+            Core.multiply(num, a, num); Core.multiply(bg, ia, ia); a.release()
+            val nb = Mat(); Core.add(num, ia, nb); num.release(); ia.release(); bg.release()
+            bg = nb
+        }
+        ek.release(); g.release(); f.release()
+        bg.convertTo(bg, CvType.CV_8U)
+        val out = Mat(); Imgproc.resize(bg, out, img.size(), 0.0, 0.0, Imgproc.INTER_LINEAR); bg.release()
+        return out
+    }
+
+    fun apply(img: Mat): Mat {
+        val bg = paper(img)
+        val n = Mat(); Core.divide(img, bg, n, 255.0); bg.release()
+        // نقطة السواد من الحبر نفسه
+        val sm = small(n, 700.0); val sg = gray(sm); sm.release()
+        val gd = ByteArray((sg.total()).toInt()); sg.get(0, 0, gd); sg.release()
+        val hist = IntArray(256); for (b in gd) hist[b.toInt() and 255]++
+        var black = 0; var acc = 0
+        for (k in 0..255) { acc += hist[k]; if (acc > gd.size * 0.005) { black = k; break } }
+        val lo = min(black, 115) / 255.0
+        val lut = Mat(1, 256, CvType.CV_8U)
+        lut.put(0, 0, ByteArray(256) {
+            val x = ((it / 255.0 - lo) / (WHITE - lo)).coerceIn(0.0, 1.0)
+            (255 * Math.pow(x, GAMMA)).roundToInt().toByte()
+        })
+        Core.LUT(n, lut, n); lut.release()
+        if (n.channels() == 3) neutral(n)
+        return n
+    }
+
+    private fun neutral(n: Mat) {
+        val fac = IntArray(256) { l -> (256 * (1 - NEUTRAL * ((l / 255.0 - 0.55) / 0.35).coerceIn(0.0, 1.0))).roundToInt() }
+        val w = n.cols(); val row = ByteArray(w * 3)
+        for (y in 0 until n.rows()) {
+            n.get(y, 0, row)
+            var i = 0
+            while (i < row.size) {
+                val b = row[i].toInt() and 255; val g = row[i + 1].toInt() and 255; val r = row[i + 2].toInt() and 255
+                val l = (b + g + r) / 3; val f = fac[l]
+                if (f != 256) {
+                    row[i] = (l + (((b - l) * f) shr 8)).coerceIn(0, 255).toByte()
+                    row[i + 1] = (l + (((g - l) * f) shr 8)).coerceIn(0, 255).toByte()
+                    row[i + 2] = (l + (((r - l) * f) shr 8)).coerceIn(0, 255).toByte()
+                }
+                i += 3
+            }
+            n.put(y, 0, row)
+        }
+    }
+
+    /**
+     * التبييض القديم كان بيمسح أي حتة غامقة كبيرة، ومنها المكتب اللي باين على حرف الصفحة.
+     * الجديد بيسيبها، فبنشيل اللي لازق في الحرف بس: [old] = الصفحة بالتبييض القديم، [look] = بالجديد.
+     */
+    fun clearEdges(old: Mat, look: Mat) {
+        // أغمق لون في كل نقطة (عشان لون الترابيزة الفاتح يبان برضه)
+        val g = if (look.channels() == 1) look.clone() else {
+            val c = ArrayList<Mat>(); Core.split(look, c)
+            Core.min(c[0], c[1], c[0]); Core.min(c[0], c[2], c[0]); c[1].release(); c[2].release(); c[0]
+        }
+        val s = min(1.0, 900.0 / max(g.cols(), g.rows()))
+        val a = Mat(); Imgproc.resize(g, a, Size(), s, s, Imgproc.INTER_AREA); g.release()
+        val b = Mat(); Imgproc.resize(old, b, a.size(), 0.0, 0.0, Imgproc.INTER_AREA)
+        // غامق في الجديد وفاتح في القديم = حتة غامقة كبيرة
+        Core.subtract(b, a, a); b.release()
+        val w = a.cols(); val h = a.rows()
+        val m = touching(a, 60.0)
+        // الظل ولون الترابيزة الخفيف: جنب الحرف بس، عشان مانقربش من ختم
+        val weak = touching(a, 20.0); a.release()
+        val bx = (w * 0.12).toInt(); val by = (h * 0.12).toInt()
+        weak.submat(by, h - by, bx, w - bx).setTo(Scalar(0.0))
+        Core.bitwise_or(m, weak, m); weak.release()
+        if (Core.countNonZero(m) > 0) {
+            Imgproc.dilate(m, m, Mat.ones(7, 7, CvType.CV_8U))
+            val full = Mat(); Imgproc.resize(m, full, look.size(), 0.0, 0.0, Imgproc.INTER_NEAREST)
+            // جوه الحتة دي: اللي القديم شايفه أبيض يبقى أبيض
+            val white = Mat(); Imgproc.threshold(old, white, 200.0, 255.0, Imgproc.THRESH_BINARY)
+            Core.bitwise_and(full, white, full); white.release()
+            look.setTo(Scalar.all(255.0), full); full.release()
+        }
+        m.release()
+    }
+
+    /** الحتت اللي فرقها أكبر من الحد ولازقة في حرف الصورة */
+    private fun touching(diff: Mat, thr: Double): Mat {
+        val a = Mat(); Imgproc.threshold(diff, a, thr, 255.0, Imgproc.THRESH_BINARY)
+        Imgproc.morphologyEx(a, a, Imgproc.MORPH_OPEN, Mat.ones(3, 3, CvType.CV_8U))
+        val w = a.cols(); val h = a.rows()
+        val lab = Mat(); val st = Mat(); val cen = Mat()
+        val n = Imgproc.connectedComponentsWithStats(a, lab, st, cen, 8, CvType.CV_32S)
+        val kill = BooleanArray(n)
+        for (k in 1 until n) {
+            val x = st.get(k, 0)[0].toInt(); val y = st.get(k, 1)[0].toInt(); val cw = st.get(k, 2)[0].toInt(); val ch = st.get(k, 3)[0].toInt()
+            kill[k] = x <= 2 || y <= 2 || x + cw >= w - 2 || y + ch >= h - 2
+        }
+        val l = IntArray(w * h); lab.get(0, 0, l)
+        a.put(0, 0, ByteArray(w * h) { if (kill[l[it]]) -1 else 0 })
+        lab.release(); st.release(); cen.release()
+        return a
+    }
+}

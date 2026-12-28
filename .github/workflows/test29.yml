@@ -1,10 +1,10 @@
-name: Build test 26 APK
+name: Build test 29 APK
 
-# النسخة التجريبية (26): بتتبني من الفرع ده بس وبتنزل في إصدار تجريبي لوحده
+# النسخة التجريبية (29): بتتبني من الفرع ده بس وبتنزل في إصدار تجريبي لوحده
 # (الإصدار «latest» اللي البرنامج بيحدّث منه مش بيتلمس)
 on:
   push:
-    branches: [claude/project-thread-1sxt3b]
+    branches: [test29-color-auto]
   workflow_dispatch:
 
 permissions:
@@ -27,21 +27,21 @@ jobs:
           mkdir -p app/src/main/assets
           curl -L --fail -o app/src/main/assets/u2netp.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
           echo "8e83ca70e441ab06c318d82300c84806  app/src/main/assets/u2netp.onnx" | md5sum -c
-      # رقم البناء 60: أعلى من الرسمية 24 و25 (50) عشان تتركب فوقها من غير ما تمسح البرنامج
+      # رقم البناء 73: أعلى من الرسمية 26 (70) والتجريبية 27 (71) و28 (72) عشان تتركب فوقها من غير ما تمسح البرنامج
       - name: Build
-        run: gradle assembleRelease -Pvc=60 --stacktrace
+        run: gradle assembleRelease -Pvc=73 --stacktrace
       - name: Sign
         env:
           SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
-        run: signing/sign.sh app/build/outputs/apk/release/app-release-unsigned.apk Scanner-test26.apk
+        run: signing/sign.sh app/build/outputs/apk/release/app-release-unsigned.apk Scanner-test29.apk
       - name: Publish test release (not latest)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: test26
+          tag_name: test29
           target_commitish: ${{ github.sha }}
-          name: "My Scanner 26 - نسخة تجريبية"
-          body: "نسخة 26 التجريبية: قص تلقائي أدق وتعديل الميل. صورة الشاشة (سكرين شوت من قارئ PDF) بتتقص على الصفحة نفسها من غير شريط البرنامج ولا الصفحة اللي بعدها، والورقة المتصورة من زاوية بتتعدل كلها مع بعض (فوق وتحت)، والشريط الغامق اللي على الحرف بيتشال. الإصدار الرسمي latest لسه على نسخة 25."
+          name: "My Scanner 29 - نسخة تجريبية"
+          body: "نسخة 29 التجريبية: الختم المليان والتوقيع التخين مابقوش بيتمسحوا في التبييض، واختيار ألوان أو أبيض وأسود (من الكاميرا أو من جوه الصفحة)، وتصوير تلقائي لما الورقة تثبت مع إطار حواليها. وفيها كل تعديلات 27 و28. الإصدار الرسمي latest لسه على نسخة 26."
           prerelease: true
           make_latest: false
-          files: Scanner-test26.apk
+          files: Scanner-test29.apk

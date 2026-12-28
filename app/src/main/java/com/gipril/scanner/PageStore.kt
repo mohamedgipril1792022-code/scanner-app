@@ -38,6 +38,8 @@ object PageStore {
     }
     private val loaded = CountDownLatch(1)
     private var ready = false
+    /** النماذج اتحملت (الكاميرا المباشرة بتستناها) */
+    fun modelsReady() = loaded.count == 0L
 
     fun init(ctx: Context) {
         if (ready) return
@@ -125,6 +127,27 @@ object PageStore {
     /** صورة سريعة للصفحة وهي لسه بتتعالج */
     fun preview(id: Long) = File(dir, "${id}_prev.jpg")
     private fun quadFile(id: Long) = File(dir, "${id}.quad")
+    private fun autoQuadFile(id: Long) = File(dir, "${id}.autoquad")
+
+    /** الأركان اللي البرنامج حطها تلقائي (قبل أي تعديل منك) */
+    fun autoQuad(id: Long): Array<Point>? = try {
+        val v = autoQuadFile(id).readText().split(",").map { it.toDouble() }
+        Array(4) { Point(v[it * 2], v[it * 2 + 1]) }
+    } catch (e: Exception) { null }
+    /** نسخة 29: الصفحة دي ألوان؟ (الملف موجود = ألوان) */
+    private fun colorFile(id: Long) = File(dir, "${id}.color")
+    fun isColor(id: Long) = colorFile(id).exists()
+
+    /** يحوّل صفحات لألوان أو أبيض وأسود، من غير ما القص اللي ظبطته بإيدك يضيع */
+    fun setColor(ids: List<Long>, color: Boolean) {
+        for (id in ids) {
+            if (isColor(id) == color) continue
+            if (color) colorFile(id).createNewFile() else colorFile(id).delete()
+            val q = quad(id); val a = autoQuad(id)
+            val auto = q == null || (a != null && (0 until 4).all { Math.abs(a[it].x - q[it].x) < 1e-6 && Math.abs(a[it].y - q[it].y) < 1e-6 })
+            enqueue(id, if (auto) null else q)
+        }
+    }
     /** لفة الصفحة: «درجات,1» يعني المستخدم لفها بنفسه (التدوير التلقائي مايشتغلش عليها) */
     private fun rotFile(id: Long) = File(dir, "${id}.rot")
 
@@ -152,6 +175,7 @@ object PageStore {
     }
 
     fun added(id: Long) {
+        if (Prefs.color(appCtx)) try { colorFile(id).createNewFile() } catch (_: Exception) {}
         pages.add(id); saveOrder(); enqueue(id, null)
     }
 
@@ -172,12 +196,14 @@ object PageStore {
             try {
                 if (!orig(id).exists()) return@execute
                 val lock = readRot(id)?.takeIf { it.second }?.first
-                val r = Processor.process(orig(id), out, manual, lock) { m -> if (current()) writePreview(id, m) }
+                val r = Processor.process(orig(id), out, manual, lock, isColor(id)) { m -> if (current()) writePreview(id, m) }
                 synchronized(this) {
                     if (!current()) { out.delete(); return@execute }
                     val f = scan(id)
                     if (!out.renameTo(f)) { f.delete(); out.renameTo(f) }
                     quadFile(id).writeText(r.quad.joinToString(",") { "${it.x},${it.y}" })
+                    // نسخة 28: الأركان اللي البرنامج حطها لوحده (للمقارنة بتصحيحك)
+                    if (manual == null) autoQuadFile(id).writeText(r.quad.joinToString(",") { "${it.x},${it.y}" })
                     writeRot(id, r.rotation, lock != null)
                     state[id] = DONE
                 }
@@ -213,7 +239,7 @@ object PageStore {
         rotator.execute {
             try {
                 val f = scan(id)
-                val g = Imgcodecs.imread(f.path, Imgcodecs.IMREAD_GRAYSCALE)
+                val g = Imgcodecs.imread(f.path, Imgcodecs.IMREAD_UNCHANGED)   // رمادي أو ألوان زي ما هي
                 if (g.empty()) throw IllegalStateException("cannot read scan")
                 val r = Mat(); Core.rotate(g, r, Core.ROTATE_90_CLOCKWISE); g.release()
                 val tmp = File(f.path + ".rot.jpg")
@@ -243,7 +269,7 @@ object PageStore {
 
     fun delete(id: Long) {
         pages.remove(id); state.remove(id); gen[id] = (gen[id] ?: 0) + 1; saveOrder()
-        orig(id).delete(); scan(id).delete(); preview(id).delete(); quadFile(id).delete(); rotFile(id).delete()
+        orig(id).delete(); scan(id).delete(); preview(id).delete(); quadFile(id).delete(); autoQuadFile(id).delete(); colorFile(id).delete(); rotFile(id).delete()
         notifyChange()
     }
 

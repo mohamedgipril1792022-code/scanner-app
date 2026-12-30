@@ -1788,7 +1788,9 @@ object Processor {
         // وlook (التبييض الجديد، رمادي أو ألوان) هي اللي بتتحفظ، وبياخد نفس كل خطوة
         val enh = enhance(wg); wg.release()
         val sized = Mat(); Imgproc.resize(warped, sized, enh.size(), 0.0, 0.0, if (enh.cols() > warped.cols()) Imgproc.INTER_CUBIC else Imgproc.INTER_AREA); warped.release()
+        val off = if (small || digital != null) null else try { Sheets.notPaper(sized) } catch (_: Throwable) { null }
         val white = Whiten.apply(sized, color); sized.release()
+        if (off != null) { enh.setTo(Scalar(255.0), off); white.setTo(Scalar.all(255.0), off); off.release() }
         var g = trim(enh, 0.006); enh.release()
         var look = trim(white, 0.006); white.release()
         fun clean(band: Double) {
@@ -1808,6 +1810,8 @@ object Processor {
         Whiten.clearEdges(g, look)
         Whiten.clearBlobs(g, look)
         Whiten.clearSpeckle(g, look)
+        // نسخة 35: كلام الورقة اللي تحت يتشال قبل حساب الميل (كان بيلخبطه)
+        if (!small) try { Sheets.clearForeign(g, look) } catch (_: Throwable) {}
         // نسخة 24: الصفحة تبان للمستخدم من هنا وهي لسه بتتعدل في الخلفية
         if (preview != null) try { preview(look) } catch (_: Throwable) {}
         // نسخة 23: تعديل الميل والسطور على نسخة صغيرة، وتعديل واحد بالحجم الكامل، والقص على الورقة نفسها
@@ -1815,6 +1819,10 @@ object Processor {
         cut(trimEdges(g))
         cut(trimDark(g))
         clean(0.02)
+        if (!small) try {
+            Sheets.clearForeign(g, look)
+            Sheets.frame(g, look)?.let { look.release(); look = it }
+        } catch (_: Throwable) {}
         g.release(); g = look
         // توضيح خفيف في الآخر
         val bl = Mat(); Imgproc.GaussianBlur(g, bl, Size(0.0, 0.0), 1.0)

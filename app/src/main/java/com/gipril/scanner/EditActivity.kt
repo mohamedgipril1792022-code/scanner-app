@@ -32,14 +32,14 @@ class EditActivity : AppCompatActivity() {
         PageStore.init(this)
         pageId = intent.getLongExtra("id", 0L)
         val d = { v: Int -> Ui.dp(this, v) }
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.BG); layoutDirection = View.LAYOUT_DIRECTION_RTL }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.BG); layoutDirection = Lang.dir }
 
         // شريط الصفحات: تتنقل من جوه الصفحة نفسها من غير ما ترجع للشبكة
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(d(8), d(8), d(8), d(4)) }
-        top.addView(Ui.pill(this, "السابقة", Ui.CARD2, Ui.TEXT, 14f).apply { setPadding(0, 0, 0, 0); includeFontPadding = true; setOnClickListener { step(-1) } }, Ui.lp(0, d(44), 1f, d(2)))
+        top.addView(Ui.pill(this, tr("السابقة", "Previous"), Ui.CARD2, Ui.TEXT, 14f).apply { setPadding(0, 0, 0, 0); includeFontPadding = true; setOnClickListener { step(-1) } }, Ui.lp(0, d(44), 1f, d(2)))
         counter = TextView(this).apply { textSize = 15f; setTextColor(Ui.TEXT); gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD }
         top.addView(counter, Ui.lp(0, -2, 1.4f, d(2)))
-        top.addView(Ui.pill(this, "التالية", Ui.CARD2, Ui.TEXT, 14f).apply { setPadding(0, 0, 0, 0); includeFontPadding = true; setOnClickListener { step(1) } }, Ui.lp(0, d(44), 1f, d(2)))
+        top.addView(Ui.pill(this, tr("التالية", "Next"), Ui.CARD2, Ui.TEXT, 14f).apply { setPadding(0, 0, 0, 0); includeFontPadding = true; setOnClickListener { step(1) } }, Ui.lp(0, d(44), 1f, d(2)))
         root.addView(top, Ui.lp(-1, -2))
 
         val frame = FrameLayout(this)
@@ -63,25 +63,25 @@ class EditActivity : AppCompatActivity() {
         root.addView(frame, Ui.lp(-1, 0, 1f))
 
         viewBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(6), d(6), d(6), d(10)) }
-        viewBar.addView(Ui.pill(this, "✂ الأركان", Ui.ACCENT_DARK, Color.WHITE, 15f).apply { setOnClickListener { startEdit() } }, Ui.lp(0, d(56), 1.1f, d(4)))
-        viewBar.addView(Ui.pill(this, "⟳ تدوير", Ui.CARD2, Ui.TEXT, 15f).apply { setOnClickListener {
+        viewBar.addView(Ui.pill(this, tr("✂ الأركان", "✂ Corners"), Ui.ACCENT_DARK, Color.WHITE, 15f).apply { setOnClickListener { startEdit() } }, Ui.lp(0, d(56), 1.1f, d(4)))
+        viewBar.addView(Ui.pill(this, tr("⟳ تدوير", "⟳ Rotate"), Ui.CARD2, Ui.TEXT, 15f).apply { setOnClickListener {
             if (PageStore.state(pageId) == PageStore.PROCESSING) {
-                Toast.makeText(this@EditActivity, "استنى ثانية لحد ما يخلّص", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@EditActivity, tr("استنى ثانية لحد ما يخلّص", "Wait a second for it to finish"), Toast.LENGTH_SHORT).show()
             } else { PageStore.rotate(pageId); showResult() }
         } }, Ui.lp(0, d(56), 1f, d(4)))
-        colorBtn = Ui.pill(this, "ألوان", Ui.CARD2, Ui.TEXT, 13f).apply { setPadding(0, 0, 0, 0); maxLines = 2; setOnClickListener { switchColor() } }
+        colorBtn = Ui.pill(this, tr("ألوان", "Color"), Ui.CARD2, Ui.TEXT, 13f).apply { setPadding(0, 0, 0, 0); maxLines = 2; setOnClickListener { switchColor() } }
         viewBar.addView(colorBtn, Ui.lp(0, d(56), 1.1f, d(4)))
-        viewBar.addView(Ui.pill(this, "حذف", Ui.RED, Color.WHITE, 15f).apply {
+        viewBar.addView(Ui.pill(this, tr("حذف", "Delete"), Ui.RED, Color.WHITE, 15f).apply {
             setOnClickListener {
-                AlertDialog.Builder(this@EditActivity).setMessage("تمسح الصفحة دي؟")
-                    .setPositiveButton("امسح") { _, _ -> PageStore.delete(pageId); finish() }
-                    .setNegativeButton("لأ", null).show()
+                AlertDialog.Builder(this@EditActivity).setMessage(tr("تمسح الصفحة دي؟", "Delete this page?"))
+                    .setPositiveButton(tr("امسح", "Delete")) { _, _ -> PageStore.delete(pageId); finish() }
+                    .setNegativeButton(tr("لأ", "No"), null).show()
             }
         }, Ui.lp(0, d(56), 0.8f, d(4)))
         root.addView(viewBar, Ui.lp(-1, -2))
 
         editBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(6), d(6), d(6), d(10)); visibility = View.GONE }
-        editBar.addView(Ui.pill(this, "✔ تطبيق", Ui.ACCENT, Color.WHITE, 16f).apply {
+        editBar.addView(Ui.pill(this, tr("✔ تطبيق", "✔ Apply"), Ui.ACCENT, Color.WHITE, 16f).apply {
             setOnClickListener {
                 val mine = corners.quad.map { Point(it.x.toDouble(), it.y.toDouble()) }.toTypedArray()
                 // نسخة 28: تصحيحك بيتحفظ على الموبايل عشان تبعته من «ابعت تصحيحاتي»
@@ -90,10 +90,10 @@ class EditActivity : AppCompatActivity() {
                 endEdit()
             }
         }, Ui.lp(0, d(56), 1.3f, d(4)))
-        editBar.addView(Ui.pill(this, "تلقائي", Ui.ACCENT_DARK, Color.WHITE, 15f).apply {
+        editBar.addView(Ui.pill(this, tr("تلقائي", "Auto"), Ui.ACCENT_DARK, Color.WHITE, 15f).apply {
             setOnClickListener { PageStore.enqueue(pageId, null); endEdit() }
         }, Ui.lp(0, d(56), 1f, d(4)))
-        editBar.addView(Ui.pill(this, "إلغاء", Ui.CARD2, Ui.TEXT, 15f).apply { setOnClickListener { endEdit() } }, Ui.lp(0, d(56), 1f, d(4)))
+        editBar.addView(Ui.pill(this, tr("إلغاء", "Cancel"), Ui.CARD2, Ui.TEXT, 15f).apply { setOnClickListener { endEdit() } }, Ui.lp(0, d(56), 1f, d(4)))
         root.addView(editBar, Ui.lp(-1, -2))
 
         setContentView(root)
@@ -105,7 +105,7 @@ class EditActivity : AppCompatActivity() {
     private fun showResult() {
         if (!PageStore.pages.contains(pageId)) { finish(); return }
         counter.text = Ui.ar("${PageStore.pages.indexOf(pageId) + 1} / ${PageStore.pages.size}")
-        colorBtn.text = if (PageStore.isColor(pageId)) "أبيض وأسود" else "ألوان"
+        colorBtn.text = if (PageStore.isColor(pageId)) tr("أبيض وأسود", "B&W") else tr("ألوان", "Color")
         val st = PageStore.state(pageId)
         busy.visibility = if (st == PageStore.PROCESSING) View.VISIBLE else View.GONE
         if (corners.visibility == View.VISIBLE) return
@@ -118,19 +118,19 @@ class EditActivity : AppCompatActivity() {
             result.alpha = 1f
         } else {
             result.alpha = 0.4f
-            if (st == PageStore.ERROR) Toast.makeText(this, "الصفحة دي محتاجة تعديل الأركان يدوي", Toast.LENGTH_LONG).show()
+            if (st == PageStore.ERROR) Toast.makeText(this, tr("الصفحة دي محتاجة تعديل الأركان يدوي", "This page needs its corners set by hand"), Toast.LENGTH_LONG).show()
         }
     }
 
     /** نسخة 29: الصفحة دي (أو كل الصفحات) ألوان أو أبيض وأسود */
     private fun switchColor() {
         val to = !PageStore.isColor(pageId)
-        val name = if (to) "ألوان" else "أبيض وأسود"
+        val name = if (to) tr("ألوان", "Color") else tr("أبيض وأسود", "B&W")
         if (PageStore.pages.size == 1) { PageStore.setColor(listOf(pageId), to); return }
-        AlertDialog.Builder(this).setTitle("حوّل لـ $name")
-            .setItems(arrayOf("الصفحة دي بس", Ui.ar("كل الصفحات (${PageStore.pages.size})"))) { _, w ->
+        AlertDialog.Builder(this).setTitle(tr("حوّل لـ $name", "Switch to $name"))
+            .setItems(arrayOf(tr("الصفحة دي بس", "This page only"), Ui.ar(tr("كل الصفحات (${PageStore.pages.size})", "All pages (${PageStore.pages.size})")))) { _, w ->
                 PageStore.setColor(if (w == 0) listOf(pageId) else PageStore.pages.toList(), to)
-            }.setNegativeButton("إلغاء", null).show()
+            }.setNegativeButton(tr("إلغاء", "Cancel"), null).show()
     }
 
     /** التنقل بين الصفحات من جوه الصفحة نفسها */
@@ -140,7 +140,7 @@ class EditActivity : AppCompatActivity() {
         if (i < 0) return
         val j = i + dir
         if (j < 0 || j >= PageStore.pages.size) {
-            Toast.makeText(this, if (dir > 0) "دي آخر صفحة" else "دي أول صفحة", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, if (dir > 0) tr("دي آخر صفحة", "This is the last page") else tr("دي أول صفحة", "This is the first page"), Toast.LENGTH_SHORT).show()
             return
         }
         pageId = PageStore.pages[j]
@@ -149,7 +149,7 @@ class EditActivity : AppCompatActivity() {
 
     private fun startEdit() {
         if (PageStore.state(pageId) == PageStore.PROCESSING) {
-            Toast.makeText(this, "استنى ثانية لحد ما يخلّص", Toast.LENGTH_SHORT).show(); return
+            Toast.makeText(this, tr("استنى ثانية لحد ما يخلّص", "Wait a second for it to finish"), Toast.LENGTH_SHORT).show(); return
         }
         val bmp = try { Processor.loadOriented(PageStore.orig(pageId), 1600) } catch (e: Exception) { return }
         val q = PageStore.quad(pageId)

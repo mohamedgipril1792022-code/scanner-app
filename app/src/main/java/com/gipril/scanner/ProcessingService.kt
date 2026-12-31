@@ -29,6 +29,7 @@ class ProcessingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Lang.init(this)
         val left = PageStore.busyCount()
         try {
             ServiceCompat.startForeground(this, ID, build(left),
@@ -57,8 +58,8 @@ class ProcessingService : Service() {
 
     private fun build(left: Int): Notification {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CH) == null)
-            nm.createNotificationChannel(NotificationChannel(CH, "تحسين الصفحات", NotificationManager.IMPORTANCE_LOW).apply {
+        if (Build.VERSION.SDK_INT >= 26)   // لو القناة موجودة، ده بيحدّث اسمها بس
+            nm.createNotificationChannel(NotificationChannel(CH, tr("تحسين الصفحات", "Page enhancement"), NotificationManager.IMPORTANCE_LOW).apply {
                 setShowBadge(false)
             })
         val open = PendingIntent.getActivity(this, 0,
@@ -66,8 +67,8 @@ class ProcessingService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return NotificationCompat.Builder(this, CH)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("بيحسّن الصفحات…")
-            .setContentText(if (left <= 1) "فاضل صفحة واحدة" else Ui.ar("فاضل $left صفحات"))
+            .setContentTitle(tr("بيحسّن الصفحات…", "Enhancing pages…"))
+            .setContentText(if (left <= 1) tr("فاضل صفحة واحدة", "1 page left") else Ui.ar(tr("فاضل $left صفحات", "$left pages left")))
             .setProgress(0, 0, true)
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
             .setContentIntent(open)

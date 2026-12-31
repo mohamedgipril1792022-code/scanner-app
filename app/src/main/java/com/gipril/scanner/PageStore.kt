@@ -40,6 +40,7 @@ object PageStore {
     private var ready = false
 
     fun init(ctx: Context) {
+        Lang.init(ctx)
         if (ready) return
         appCtx = ctx.applicationContext
         dir = File(appCtx.filesDir, "pages").apply { mkdirs() }
@@ -71,7 +72,7 @@ object PageStore {
         if (flag.exists()) return
         val old = dir.listFiles { f -> f.name.endsWith("_scan.jpg") }?.sortedBy { it.name } ?: emptyList()
         if (old.isNotEmpty()) {
-            Archive.save(old, System.currentTimeMillis())?.let { it.name = "صفحات اتصورت قبل التحديث" }
+            Archive.save(old, System.currentTimeMillis())?.let { it.name = tr("صفحات اتصورت قبل التحديث", "Pages scanned before the update") }
             dir.listFiles()?.forEach { it.delete() }
         }
         flag.writeText("1")

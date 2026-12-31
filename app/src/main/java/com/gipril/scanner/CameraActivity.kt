@@ -38,28 +38,28 @@ class CameraActivity : AppCompatActivity() {
         root.addView(flashOverlay, FrameLayout.LayoutParams(-1, -1))
 
         // أعلى: فلاش + ألوان + تم
-        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(d(12), d(12), d(12), d(12)) }
-        val flash = Ui.bigButton(this, "⚡ فلاش: لأ", 0x88000000.toInt(), 15f)
+        val top = LinearLayout(this).apply { layoutDirection = Lang.dir; orientation = LinearLayout.HORIZONTAL; setPadding(d(12), d(12), d(12), d(12)) }
+        val flash = Ui.bigButton(this, tr("⚡ فلاش: لأ", "⚡ Flash: Off"), 0x88000000.toInt(), 15f)
         flash.setOnClickListener {
             flashOn = !flashOn
             camera?.cameraControl?.enableTorch(flashOn)
-            flash.text = if (flashOn) "⚡ فلاش: أيوه" else "⚡ فلاش: لأ"
+            flash.text = if (flashOn) tr("⚡ فلاش: أيوه", "⚡ Flash: On") else tr("⚡ فلاش: لأ", "⚡ Flash: Off")
         }
         top.addView(flash, Ui.lp(-2, d(48)))
         top.addView(View(this), Ui.lp(0, 1, 1f))
         val colorBtn = Ui.bigButton(this, "", 0x88000000.toInt(), 15f)
-        fun colorText() { colorBtn.text = if (Prefs.color(this)) "ألوان" else "أبيض وأسود" }
+        fun colorText() { colorBtn.text = if (Prefs.color(this)) tr("ألوان", "Color") else tr("أبيض وأسود", "B&W") }
         colorText()
         colorBtn.setOnClickListener { Prefs.setColor(this, !Prefs.color(this)); colorText() }
         top.addView(colorBtn, Ui.lp(-2, d(48)))
         top.addView(View(this), Ui.lp(0, 1, 1f))
-        done = Ui.bigButton(this, "تم", Ui.GREEN, 17f)
+        done = Ui.bigButton(this, tr("تم", "Done"), Ui.GREEN, 17f)
         done.setOnClickListener { finish() }
         top.addView(done, Ui.lp(-2, d(48)))
         root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
         // أسفل: آخر صورة + زر التصوير
-        val bottom = FrameLayout(this).apply { setPadding(d(20), d(16), d(20), d(28)) }
+        val bottom = FrameLayout(this).apply { layoutDirection = Lang.dir; setPadding(d(20), d(16), d(20), d(28)) }
         thumb = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = GradientDrawable().apply { setStroke(d(2), Color.WHITE); cornerRadius = d(6).toFloat() }
@@ -77,7 +77,7 @@ class CameraActivity : AppCompatActivity() {
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
         val hint = TextView(this).apply {
-            text = "خلي الورقة كلها جوه الكادر"; setTextColor(Color.WHITE); textSize = 14f
+            text = tr("خلي الورقة كلها جوه الكادر", "Keep the whole page inside the frame"); setTextColor(Color.WHITE); textSize = 14f
             setShadowLayer(4f, 0f, 0f, Color.BLACK); gravity = Gravity.CENTER
         }
         root.addView(hint, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = d(140) })
@@ -123,13 +123,13 @@ class CameraActivity : AppCompatActivity() {
                 }
                 override fun onError(e: ImageCaptureException) {
                     busy = false; file.delete()
-                    Toast.makeText(this@CameraActivity, "حصلت مشكلة في التصوير، جرّب تاني", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@CameraActivity, tr("حصلت مشكلة في التصوير، جرّب تاني", "Couldn't take the photo, try again"), Toast.LENGTH_SHORT).show()
                 }
             })
     }
 
     private fun updateDone() {
-        done.text = if (count == 0) "رجوع" else Ui.ar("تم ($count)")
+        done.text = if (count == 0) tr("رجوع", "Back") else Ui.ar(tr("تم ($count)", "Done ($count)"))
         done.typeface = Typeface.DEFAULT_BOLD
     }
 }

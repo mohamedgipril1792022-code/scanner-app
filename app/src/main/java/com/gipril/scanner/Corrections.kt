@@ -63,11 +63,11 @@ object Corrections {
     fun share(a: Activity) {
         val files = dir(a).listFiles()?.sortedBy { it.name } ?: emptyList()
         if (files.none { it.name.endsWith(".json") }) {
-            Toast.makeText(a, "مفيش تصحيحات محفوظة لسه", Toast.LENGTH_SHORT).show(); return
+            Toast.makeText(a, tr("مفيش تصحيحات محفوظة لسه", "No saved corrections yet"), Toast.LENGTH_SHORT).show(); return
         }
         try {
             val out = File(File(a.cacheDir, "share").apply { deleteRecursively(); mkdirs() },
-                "تصحيحات_السكانر_" + SimpleDateFormat("dd-MM-yyyy", Locale.US).format(Date()) + ".zip")
+                tr("تصحيحات_السكانر_", "scanner_corrections_") + SimpleDateFormat("dd-MM-yyyy", Locale.US).format(Date()) + ".zip")
             ZipOutputStream(out.outputStream()).use { z ->
                 for (f in files) { z.putNextEntry(ZipEntry(f.name)); f.inputStream().use { it.copyTo(z) }; z.closeEntry() }
             }
@@ -78,10 +78,10 @@ object Corrections {
                 putExtra(Intent.EXTRA_SUBJECT, out.nameWithoutExtension)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            a.startActivity(Intent.createChooser(intent, "ابعت تصحيحاتي"))
+            a.startActivity(Intent.createChooser(intent, tr("ابعت تصحيحاتي", "Send my corrections")))
         } catch (e: Throwable) {
             Log.e("scanner", "share corrections", e)
-            Toast.makeText(a, "حصلت مشكلة في تجهيز الملف", Toast.LENGTH_LONG).show()
+            Toast.makeText(a, tr("حصلت مشكلة في تجهيز الملف", "Couldn't prepare the file"), Toast.LENGTH_LONG).show()
         }
     }
 

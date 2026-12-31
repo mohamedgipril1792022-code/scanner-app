@@ -1,6 +1,6 @@
-name: Build test 35 APK
+name: Build test 36 APK
 
-# النسخة التجريبية (35): بتتبني من الفرع ده بس وبتنزل في إصدار تجريبي لوحده
+# النسخة التجريبية (36): بتتبني من الفرع ده بس وبتنزل في إصدار تجريبي لوحده
 # (الإصدار «latest» اللي البرنامج بيحدّث منه مش بيتلمس)
 on:
   push:
@@ -27,18 +27,18 @@ jobs:
           mkdir -p app/src/main/assets
           curl -L --fail -o app/src/main/assets/u2netp.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
           echo "8e83ca70e441ab06c318d82300c84806  app/src/main/assets/u2netp.onnx" | md5sum -c
-      # رقم البناء 79: أعلى من الرسمية 26 (70) والتجريبية 27 (71) و28 (72) و29 (73) و30 (74) و31 (75) و32 (76) و33 (77) و34 (78) عشان تتركب فوقها من غير ما تمسح البرنامج
+      # رقم البناء 80: أعلى من الرسمية 26 (70) والتجريبية 27 (71) و28 (72) و29 (73) و30 (74) و31 (75) و32 (76) و33 (77) و34 (78) و35 (79) عشان تتركب فوقها من غير ما تمسح البرنامج
       - name: Build
-        run: gradle assembleRelease -Pvc=79 --stacktrace
+        run: gradle assembleRelease -Pvc=80 --stacktrace
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk Scanner-test35.apk
+        run: cp app/build/outputs/apk/release/app-release.apk Scanner-test36.apk
       - name: Publish test release (not latest)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: test35
+          tag_name: test36
           target_commitish: ${{ github.sha }}
-          name: "My Scanner 35 - نسخة تجريبية"
-          body: "نسخة 35 التجريبية: البرنامج بيقرا سطور الكلام ويفصل الورقة عن اللي تحتها، ويشيل السجادة والإيد والترابيزة من لونها، ويحط الصفحة على A4 نضيفة بهوامش مظبوطة. الإصدار الرسمي latest لسه على نسخة 26."
+          name: "My Scanner 36 - نسخة تجريبية"
+          body: "نسخة 36: زرار لتغيير لغة البرنامج عربي أو إنجليزي، ومعاها كل تحسينات القص والميل في نسخة 35."
           prerelease: true
           make_latest: false
-          files: Scanner-test35.apk
+          files: Scanner-test36.apk

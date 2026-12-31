@@ -42,7 +42,7 @@ class MainActivity : AppCompatActivity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            layoutDirection = Lang.dir
             setBackgroundColor(Ui.BG)
         }
 
@@ -64,11 +64,21 @@ class MainActivity : AppCompatActivity() {
         ver.setOnClickListener {
             val n = Corrections.count(this@MainActivity)
             AlertDialog.Builder(this@MainActivity)
-                .setMessage(Ui.ar("النسخة ${BuildConfig.VERSION_NO} اتعملت يوم ") + Ui.dateText(BuildConfig.BUILD_DATE))
-                .setPositiveButton("فحص التحديث") { _, _ -> Updater.check(this@MainActivity, false) }
-                .setNeutralButton(Ui.ar("تصحيحاتي ($n)")) { _, _ -> correctionsDialog() }
-                .setNegativeButton("تمام", null).show()
+                .setMessage(Ui.ar(tr("النسخة ${BuildConfig.VERSION_NO} اتعملت يوم ", "Version ${BuildConfig.VERSION_NO} was released on ")) + Ui.dateText(BuildConfig.BUILD_DATE))
+                .setPositiveButton(tr("فحص التحديث", "Check for updates")) { _, _ -> Updater.check(this@MainActivity, false) }
+                .setNeutralButton(Ui.ar(tr("تصحيحاتي ($n)", "My corrections ($n)"))) { _, _ -> correctionsDialog() }
+                .setNegativeButton(tr("تمام", "OK"), null).show()
         }
+        // نسخة 36: زرار اللغة: مكتوب عليه اللغة التانية
+        val lang = Ui.label(this, tr("English", "عربي"), 13f, Ui.GREEN_TXT, true).apply {
+            background = Ui.round(this@MainActivity, Ui.SOFT_GREEN, 20)
+            gravity = Gravity.CENTER
+            setPadding(d(14), 0, d(14), 0)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { Lang.toggle(this@MainActivity); recreate() }
+        }
+        top.addView(lang, Ui.lp(-2, d(44)).apply { marginEnd = d(8) })
         top.addView(ver)
         root.addView(top, Ui.lp(-1, -2))
 
@@ -88,12 +98,12 @@ class MainActivity : AppCompatActivity() {
             background = Ui.round(this@MainActivity, Ui.SOFT_GREEN, 19)
         }
         heroRow.addView(heroIcon, Ui.lp(d(56), d(56)))
-        val heroTxt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(d(14), 0, 0, 0) }
-        heroTxt.addView(Ui.label(this, "امسح ورقة جديدة", 19f, Ui.TEXT, true))
-        heroTxt.addView(Ui.label(this, "الكاميرا بتقص وبتظبط لوحدها", 12f, Ui.TEXT2).apply { setPadding(0, d(4), 0, 0) })
+        val heroTxt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(d(14), 0, 0, 0) }
+        heroTxt.addView(Ui.label(this, tr("امسح ورقة جديدة", "Scan a new page"), 19f, Ui.TEXT, true))
+        heroTxt.addView(Ui.label(this, tr("الكاميرا بتقص وبتظبط لوحدها", "The camera crops and straightens for you"), 12f, Ui.TEXT2).apply { setPadding(0, d(4), 0, 0) })
         heroRow.addView(heroTxt, Ui.lp(0, -2, 1f))
         hero.addView(heroRow, Ui.lp(-1, -2))
-        val scanBtn = Ui.pill(this, "امسح دلوقتي", Ui.ACCENT, Color.WHITE, 15f)
+        val scanBtn = Ui.pill(this, tr("امسح دلوقتي", "Scan now"), Ui.ACCENT, Color.WHITE, 15f)
         scanBtn.setOnClickListener { openCamera() }
         val scanLp = Ui.lp(-1, d(50)); scanLp.topMargin = d(14)
         hero.addView(scanBtn, scanLp)
@@ -101,16 +111,16 @@ class MainActivity : AppCompatActivity() {
 
         // ===== صف واحد: من الموبايل + واتساب + تليجرام =====
         val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val fromPhone = Ui.pill(this, "من الموبايل", Ui.CARD, Ui.TEXT, 13.5f).apply {
+        val fromPhone = Ui.pill(this, tr("من الموبايل", "From phone"), Ui.CARD, Ui.TEXT, 13.5f).apply {
             background = Ui.round(this@MainActivity, Ui.CARD, 15, Ui.STROKE)
             setOnClickListener { pickImages.launch("image/*") }
         }
         quick.addView(fromPhone, Ui.lp(0, d(52), 1f, d(4)))
-        val wa = Ui.pill(this, "واتساب", Ui.SOFT_GREEN, Ui.GREEN_TXT, 13.5f)
-        wa.setOnClickListener { share(Sharer.WHATSAPP, "واتساب") }
+        val wa = Ui.pill(this, tr("واتساب", "WhatsApp"), Ui.SOFT_GREEN, Ui.GREEN_TXT, 13.5f)
+        wa.setOnClickListener { share(Sharer.WHATSAPP, tr("واتساب", "WhatsApp")) }
         quick.addView(wa, Ui.lp(0, d(52), 1f, d(4)))
-        val tg = Ui.pill(this, "تليجرام", Ui.SOFT_BLUE, Ui.BLUE_TXT, 13.5f)
-        tg.setOnClickListener { share(Sharer.TELEGRAM, "تليجرام") }
+        val tg = Ui.pill(this, tr("تليجرام", "Telegram"), Ui.SOFT_BLUE, Ui.BLUE_TXT, 13.5f)
+        tg.setOnClickListener { share(Sharer.TELEGRAM, tr("تليجرام", "Telegram")) }
         quick.addView(tg, Ui.lp(0, d(52), 1f, d(4)))
         root.addView(quick, Ui.lp(-1, -2))
 
@@ -131,7 +141,7 @@ class MainActivity : AppCompatActivity() {
         docCol.addView(docName)
         docCol.addView(docSub)
         docCard.addView(docCol, Ui.lp(0, -2, 1f))
-        docCard.addView(Ui.label(this, "\u2039", 22f, 0xFFB6C2D2.toInt()))
+        docCard.addView(Ui.label(this, tr("\u2039", "\u203A"), 22f, 0xFFB6C2D2.toInt()))
         val docLp = Ui.lp(-1, -2); docLp.topMargin = d(12)
         root.addView(docCard, docLp)
 
@@ -161,7 +171,7 @@ class MainActivity : AppCompatActivity() {
             }
         }).attachToRecyclerView(grid)
         empty = Ui.label(this,
-            "لسه مفيش صفحات\nدوس «امسح ورقة جديدة» وصوّر الورق\nالقص والتعديل بيحصلوا لوحدهم\nوكل مرة تفتح الكاميرا، الملف اللي قبله بيتحفظ في الفهرس لوحده",
+            tr("لسه مفيش صفحات\nدوس «امسح ورقة جديدة» وصوّر الورق\nالقص والتعديل بيحصلوا لوحدهم\nوكل مرة تفتح الكاميرا، الملف اللي قبله بيتحفظ في الفهرس لوحده", "No pages yet\nTap \"Scan a new page\" and take photos\nCropping and straightening are automatic\nEach time you open the camera, the previous file is saved to the archive"),
             16f, Ui.TEXT2).apply { gravity = Gravity.CENTER }
         frame.addView(empty, FrameLayout.LayoutParams(-1, -1))
         root.addView(frame, Ui.lp(-1, 0, 1f))
@@ -172,13 +182,13 @@ class MainActivity : AppCompatActivity() {
             background = Ui.round(this@MainActivity, Ui.CARD, 0)
             setPadding(d(8), d(4), d(8), d(10))
         }
-        val navArchive = Ui.navItem(this, "\uD83D\uDCC1", "الفهرس")
+        val navArchive = Ui.navItem(this, "\uD83D\uDCC1", tr("الفهرس", "Archive"))
         navArchive.setOnClickListener { startActivity(Intent(this@MainActivity, ArchiveActivity::class.java)) }
         bottom.addView(navArchive, Ui.lp(0, -2, 1f))
-        val navShare = Ui.navItem(this, "\uD83D\uDD17", "مشاركة")
+        val navShare = Ui.navItem(this, "\uD83D\uDD17", tr("مشاركة", "Share"))
         navShare.setOnClickListener { shareSheet() }
         bottom.addView(navShare, Ui.lp(0, -2, 1f))
-        val navNew = Ui.navItem(this, "\uFF0B", "مستند جديد")
+        val navNew = Ui.navItem(this, "\uFF0B", tr("مستند جديد", "New document"))
         navNew.setOnClickListener { newDocument() }
         bottom.addView(navNew, Ui.lp(0, -2, 1f))
         root.addView(bottom, Ui.lp(-1, -2))
@@ -193,18 +203,18 @@ class MainActivity : AppCompatActivity() {
     private fun correctionsDialog() {
         val n = Corrections.count(this)
         if (n == 0) {
-            AlertDialog.Builder(this).setMessage("مفيش تصحيحات محفوظة لسه.\nكل ما تعدّل أركان صفحة وتدوس «تطبيق»، التصحيح بيتحفظ هنا على الموبايل بس.")
-                .setPositiveButton("تمام", null).show(); return
+            AlertDialog.Builder(this).setMessage(tr("مفيش تصحيحات محفوظة لسه.\nكل ما تعدّل أركان صفحة وتدوس «تطبيق»، التصحيح بيتحفظ هنا على الموبايل بس.", "No saved corrections yet.\nWhen you adjust a page's corners and tap \"Apply\", the correction is saved here, on this phone only."))
+                .setPositiveButton(tr("تمام", "OK"), null).show(); return
         }
         AlertDialog.Builder(this)
-            .setMessage(Ui.ar("عندك $n تصحيح محفوظ على الموبايل بس.\n«ابعت تصحيحاتي» بيجمعهم في ملف واحد تبعته، وبعد ما تبعته تقدر تمسحهم."))
-            .setPositiveButton("ابعت تصحيحاتي") { _, _ -> Corrections.share(this) }
-            .setNeutralButton("امسحهم") { _, _ ->
-                AlertDialog.Builder(this).setMessage("تمسح التصحيحات المحفوظة؟")
-                    .setPositiveButton("امسح") { _, _ -> Corrections.clear(this); toast("اتمسحوا") }
-                    .setNegativeButton("لأ", null).show()
+            .setMessage(Ui.ar(tr("عندك $n تصحيح محفوظ على الموبايل بس.\n«ابعت تصحيحاتي» بيجمعهم في ملف واحد تبعته، وبعد ما تبعته تقدر تمسحهم.", "You have ${cnt(n, "correction")} saved, on this phone only.\n\"Send my corrections\" puts them in one file to send. After sending, you can delete them.")))
+            .setPositiveButton(tr("ابعت تصحيحاتي", "Send my corrections")) { _, _ -> Corrections.share(this) }
+            .setNeutralButton(tr("امسحهم", "Delete them")) { _, _ ->
+                AlertDialog.Builder(this).setMessage(tr("تمسح التصحيحات المحفوظة؟", "Delete the saved corrections?"))
+                    .setPositiveButton(tr("امسح", "Delete")) { _, _ -> Corrections.clear(this); toast(tr("اتمسحوا", "Deleted")) }
+                    .setNegativeButton(tr("لأ", "No"), null).show()
             }
-            .setNegativeButton("رجوع", null).show()
+            .setNegativeButton(tr("رجوع", "Back"), null).show()
     }
 
     private val pickImages = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetMultipleContents()) { uris ->
@@ -227,8 +237,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun importImages(uris: List<android.net.Uri>) {
         if (uris.isEmpty()) return
-        toast(Ui.ar("بيضيف ${uris.size} صورة…"))
-        PageStore.importUris(this, uris) { n -> toast(Ui.ar("اتضافت $n صورة — بتتعدل دلوقتي")) }
+        toast(Ui.ar(tr("بيضيف ${uris.size} صورة…", "Adding ${cnt(uris.size, "photo")}…")))
+        PageStore.importUris(this, uris) { n -> toast(Ui.ar(tr("اتضافت $n صورة — بتتعدل دلوقتي", "Added ${cnt(n, "photo")}, enhancing now"))) }
     }
 
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
@@ -249,26 +259,26 @@ class MainActivity : AppCompatActivity() {
         prefs.edit().putString("warned_month", stamp).apply()
         if (old.isEmpty()) return
         AlertDialog.Builder(this)
-            .setTitle("تنبيه آخر الشهر")
-            .setMessage(Ui.ar("فيه ${old.size} ملف من شهر ") + Ui.ar(pm.substring(5) + "_" + pm.substring(0, 4)) + Ui.ar(" لسه في الفهرس.\nمش بيتمسح أي حاجة غير لما توافق."))
-            .setPositiveButton("افتح الفهرس") { _, _ -> startActivity(Intent(this, ArchiveActivity::class.java)) }
-            .setNeutralButton("امسحهم") { _, _ -> confirmDeleteOld(old) }
-            .setNegativeButton("سيبهم", null)
+            .setTitle(tr("تنبيه آخر الشهر", "Monthly reminder"))
+            .setMessage(Ui.ar(tr("فيه ${old.size} ملف من شهر ", "${cnt(old.size, "file")} from ")) + Ui.ar(pm.substring(5) + tr("_", "-") + pm.substring(0, 4)) + Ui.ar(tr(" لسه في الفهرس.\nمش بيتمسح أي حاجة غير لما توافق.", " still in the archive.\nNothing is deleted unless you agree.")))
+            .setPositiveButton(tr("افتح الفهرس", "Open archive")) { _, _ -> startActivity(Intent(this, ArchiveActivity::class.java)) }
+            .setNeutralButton(tr("امسحهم", "Delete them")) { _, _ -> confirmDeleteOld(old) }
+            .setNegativeButton(tr("سيبهم", "Keep them"), null)
             .show()
     }
 
     private fun confirmDeleteOld(old: List<Archive.Doc>) {
         AlertDialog.Builder(this)
-            .setMessage(Ui.ar("متأكد؟ ${old.size} ملف هيتشالوا من الفهرس نهائي."))
-            .setPositiveButton("امسح") { _, _ ->
+            .setMessage(Ui.ar(tr("متأكد؟ ${old.size} ملف هيتشالوا من الفهرس نهائي.", "Are you sure? ${cnt(old.size, "file")} will be permanently removed from the archive.")))
+            .setPositiveButton(tr("امسح", "Delete")) { _, _ ->
                 old.forEach { Archive.delete(it) }
-                toast(Ui.ar("اتمسحوا ${old.size} ملف"))
+                toast(Ui.ar(tr("اتمسحوا ${old.size} ملف", "Deleted ${cnt(old.size, "file")}")))
             }
-            .setNegativeButton("لأ", null).show()
+            .setNegativeButton(tr("لأ", "No"), null).show()
     }
 
     private fun editName(after: (String) -> Unit) {
-        Sharer.askName(this, "اسم الملف", currentName(), "حفظ") { n ->
+        Sharer.askName(this, tr("اسم الملف", "File name"), currentName(), tr("حفظ", "Save")) { n ->
             Archive.sessionName = n
             Archive.sessionDocId?.let { id -> Archive.list().firstOrNull { it.id == id }?.name = n }
             refresh(); after(n)
@@ -279,7 +289,7 @@ class MainActivity : AppCompatActivity() {
     private fun waitReady(then: () -> Unit) {
         if (PageStore.busyCount() == 0) { then(); return }
         @Suppress("DEPRECATION")
-        val dlg = ProgressDialog(this).apply { setMessage("استنى ثواني… بيخلّص تحسين الصفحات"); setCancelable(true); show() }
+        val dlg = ProgressDialog(this).apply { setMessage(tr("استنى ثواني… بيخلّص تحسين الصفحات", "One moment… finishing page enhancement")); setCancelable(true); show() }
         lateinit var l: () -> Unit
         l = { if (PageStore.busyCount() == 0) { PageStore.removeListener(l); dlg.dismiss(); then() } }
         PageStore.addListener(l)
@@ -302,20 +312,20 @@ class MainActivity : AppCompatActivity() {
         docCard.visibility = if (n == 0) View.GONE else View.VISIBLE
         docName.text = currentName()
         docSub.text = when {
-            b > 0 -> Ui.ar("$n صفحة · جاري تحسين $b…")
-            n > 1 -> Ui.ar("$n صفحة جاهزة · دوس لتغيير الاسم، واضغط مطوّل واسحب لترتيب الصفحات")
-            else -> Ui.ar("$n صفحة جاهزة · دوس لتغيير الاسم")
+            b > 0 -> Ui.ar(tr("$n صفحة · جاري تحسين $b…", "${cnt(n, "page")} · enhancing $b…"))
+            n > 1 -> Ui.ar(tr("$n صفحة جاهزة · دوس لتغيير الاسم، واضغط مطوّل واسحب لترتيب الصفحات", "${cnt(n, "page")} ready · Tap to rename. Long-press and drag to reorder pages"))
+            else -> Ui.ar(tr("$n صفحة جاهزة · دوس لتغيير الاسم", "${cnt(n, "page")} ready · Tap to rename"))
         }
     }
 
     /** مشاركة من الشريط السفلي */
     private fun shareSheet() {
-        if (PageStore.pages.isEmpty()) { toast("صوّر صفحة الأول"); return }
-        val items = arrayOf("واتساب", "تليجرام", "مشاركة أخرى")
-        AlertDialog.Builder(this).setTitle("ابعت المستند على").setItems(items) { _, w ->
+        if (PageStore.pages.isEmpty()) { toast(tr("صوّر صفحة الأول", "Scan a page first")); return }
+        val items = arrayOf(tr("واتساب", "WhatsApp"), tr("تليجرام", "Telegram"), tr("مشاركة أخرى", "Other apps"))
+        AlertDialog.Builder(this).setTitle(tr("ابعت المستند على", "Send the document with")).setItems(items) { _, w ->
             when (w) {
-                0 -> share(Sharer.WHATSAPP, "واتساب")
-                1 -> share(Sharer.TELEGRAM, "تليجرام")
+                0 -> share(Sharer.WHATSAPP, tr("واتساب", "WhatsApp"))
+                1 -> share(Sharer.TELEGRAM, tr("تليجرام", "Telegram"))
                 else -> share(emptyList(), "")
             }
         }.show()
@@ -323,16 +333,16 @@ class MainActivity : AppCompatActivity() {
 
     /** مستند جديد من الشريط السفلي */
     private fun newDocument() {
-        if (PageStore.pages.isEmpty()) { toast("صوّر صفحة الأول"); return }
+        if (PageStore.pages.isEmpty()) { toast(tr("صوّر صفحة الأول", "Scan a page first")); return }
         AlertDialog.Builder(this)
-            .setMessage("تبدأ مستند جديد؟\nالصفحات الحالية هتتحفظ في الفهرس باسم «${currentName()}».")
-            .setPositiveButton("احفظ وابدأ جديد") { _, _ -> waitReady { PageStore.newDocument(true); toast("اتحفظ في الفهرس") } }
-            .setNeutralButton("امسح من غير حفظ") { _, _ ->
-                AlertDialog.Builder(this@MainActivity).setMessage("متأكد؟ الصفحات هتتمسح ومش هتتحفظ.")
-                    .setPositiveButton("امسح") { _, _ -> PageStore.newDocument(false) }
-                    .setNegativeButton("لأ", null).show()
+            .setMessage(tr("تبدأ مستند جديد؟\nالصفحات الحالية هتتحفظ في الفهرس باسم «${currentName()}».", "Start a new document?\nThe current pages will be saved to the archive as \"${currentName()}\"."))
+            .setPositiveButton(tr("احفظ وابدأ جديد", "Save and start new")) { _, _ -> waitReady { PageStore.newDocument(true); toast(tr("اتحفظ في الفهرس", "Saved to the archive")) } }
+            .setNeutralButton(tr("امسح من غير حفظ", "Delete without saving")) { _, _ ->
+                AlertDialog.Builder(this@MainActivity).setMessage(tr("متأكد؟ الصفحات هتتمسح ومش هتتحفظ.", "Are you sure? The pages will be deleted and not saved."))
+                    .setPositiveButton(tr("امسح", "Delete")) { _, _ -> PageStore.newDocument(false) }
+                    .setNegativeButton(tr("لأ", "No"), null).show()
             }
-            .setNegativeButton("إلغاء", null).show()
+            .setNegativeButton(tr("إلغاء", "Cancel"), null).show()
     }
 
     /** فتح الكاميرا = مستند جديد: الحالي بيتحفظ في الفهرس لوحده */
@@ -341,7 +351,7 @@ class MainActivity : AppCompatActivity() {
             val name = currentName()
             waitReady {
                 PageStore.newDocument(true)
-                toast("اتحفظ «$name» في الفهرس")
+                toast(tr("اتحفظ «$name» في الفهرس", "Saved \"$name\" to the archive"))
                 refresh(); startCameraNow()
             }
         } else startCameraNow()
@@ -370,15 +380,15 @@ class MainActivity : AppCompatActivity() {
         super.onRequestPermissionsResult(rc, p, r)
         if (rc == 2) { startCameraNow(); return }   // الإشعارات اختيارية: الكاميرا تفتح في الحالتين
         if (r.isNotEmpty() && r[0] == PackageManager.PERMISSION_GRANTED) startCameraNow()
-        else Toast.makeText(this, "البرنامج محتاج إذن الكاميرا", Toast.LENGTH_LONG).show()
+        else Toast.makeText(this, tr("البرنامج محتاج إذن الكاميرا", "The app needs camera permission"), Toast.LENGTH_LONG).show()
     }
 
     // ---------- المشاركة ----------
     private fun share(pkgs: List<String>, appName: String) {
-        if (PageStore.pages.isEmpty()) { toast("صوّر صفحة الأول"); return }
+        if (PageStore.pages.isEmpty()) { toast(tr("صوّر صفحة الأول", "Scan a page first")); return }
         waitReady {
-            if (PageStore.doneScans().isEmpty()) { toast("مفيش صفحات جاهزة"); return@waitReady }
-            Sharer.askName(this, "اسم الملف", currentName(), if (appName.isEmpty()) "مشاركة" else "إرسال على $appName") { n ->
+            if (PageStore.doneScans().isEmpty()) { toast(tr("مفيش صفحات جاهزة", "No pages are ready")); return@waitReady }
+            Sharer.askName(this, tr("اسم الملف", "File name"), currentName(), if (appName.isEmpty()) tr("مشاركة", "Share") else tr("إرسال على $appName", "Send with $appName")) { n ->
                 Archive.sessionName = n
                 val doc = PageStore.saveToArchive() ?: return@askName
                 refresh()

@@ -23,7 +23,7 @@ object Sharer {
         }
         val dlg = AlertDialog.Builder(a).setTitle(title).setView(et)
             .setPositiveButton(okText) { _, _ -> onOk(et.text.toString().trim().ifEmpty { current }) }
-            .setNegativeButton("إلغاء", null).create()
+            .setNegativeButton(tr("إلغاء", "Cancel"), null).create()
         dlg.setOnShowListener { et.requestFocus(); et.selectAll() }
         dlg.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
         dlg.show()
@@ -41,15 +41,15 @@ object Sharer {
             putExtra(Intent.EXTRA_SUBJECT, name)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        if (pkgs.isEmpty()) { a.startActivity(Intent.createChooser(intent, "مشاركة الملف")); return }
+        if (pkgs.isEmpty()) { a.startActivity(Intent.createChooser(intent, tr("مشاركة الملف", "Share file"))); return }
         val pkg = pkgs.firstOrNull { installed(a, it) }
         if (pkg == null) {
-            Toast.makeText(a, "$appName مش متسطب — اختار برنامج تاني", Toast.LENGTH_LONG).show()
-            a.startActivity(Intent.createChooser(intent, "مشاركة الملف")); return
+            Toast.makeText(a, tr("$appName مش متسطب — اختار برنامج تاني", "$appName isn't installed. Choose another app"), Toast.LENGTH_LONG).show()
+            a.startActivity(Intent.createChooser(intent, tr("مشاركة الملف", "Share file"))); return
         }
         intent.setPackage(pkg)
         try { a.startActivity(intent) } catch (e: Exception) {
-            a.startActivity(Intent.createChooser(intent.setPackage(null), "مشاركة الملف"))
+            a.startActivity(Intent.createChooser(intent.setPackage(null), tr("مشاركة الملف", "Share file")))
         }
     }
 
@@ -62,7 +62,7 @@ object Sharer {
         try {
             a.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/pdf")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-        } catch (e: Exception) { Toast.makeText(a, "مفيش برنامج يفتح PDF على الموبايل", Toast.LENGTH_LONG).show() }
+        } catch (e: Exception) { Toast.makeText(a, tr("مفيش برنامج يفتح PDF على الموبايل", "No app on this phone can open PDF files"), Toast.LENGTH_LONG).show() }
     }
 
     private fun installed(a: Activity, p: String) = try { a.packageManager.getPackageInfo(p, 0); true } catch (e: Exception) { false }

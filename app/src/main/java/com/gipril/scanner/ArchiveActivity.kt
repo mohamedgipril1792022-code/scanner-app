@@ -32,19 +32,19 @@ class ArchiveActivity : AppCompatActivity() {
         PageStore.init(this)
         val d = { v: Int -> Ui.dp(this, v) }
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_RTL
+            orientation = LinearLayout.VERTICAL; layoutDirection = Lang.dir
             setBackgroundColor(Ui.BG)
         }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(d(20), d(18), d(20), d(8))
         }
-        top.addView(TextView(this).apply { text = "📁 الفهرس"; textSize = 24f; setTextColor(Ui.TEXT); typeface = Typeface.DEFAULT_BOLD }, Ui.lp(0, -2, 1f))
-        top.addView(Ui.pill(this, "رجوع", Ui.CARD2, Ui.TEXT, 14f).apply { setOnClickListener { finish() } }, Ui.lp(-2, d(44)))
+        top.addView(TextView(this).apply { text = tr("📁 الفهرس", "📁 Archive"); textSize = 24f; setTextColor(Ui.TEXT); typeface = Typeface.DEFAULT_BOLD }, Ui.lp(0, -2, 1f))
+        top.addView(Ui.pill(this, tr("رجوع", "Back"), Ui.CARD2, Ui.TEXT, 14f).apply { setOnClickListener { finish() } }, Ui.lp(-2, d(44)))
         root.addView(top, Ui.lp(-1, -2))
 
         search = EditText(this).apply {
-            hint = "🔍 دوّر بالاسم"; setSingleLine(); textSize = 16f
+            hint = tr("🔍 دوّر بالاسم", "🔍 Search by name"); setSingleLine(); textSize = 16f
             setTextColor(Ui.TEXT); setHintTextColor(Ui.TEXT2)
             background = Ui.round(this@ArchiveActivity, Ui.CARD, 18, Ui.STROKE)
             setPadding(d(16), d(14), d(16), d(14))
@@ -61,7 +61,7 @@ class ArchiveActivity : AppCompatActivity() {
             layoutManager = LinearLayoutManager(this@ArchiveActivity); adapter = this@ArchiveActivity.adapter
         }, FrameLayout.LayoutParams(-1, -1))
         empty = TextView(this).apply {
-            text = "الفهرس فاضي\nأي ملف تبعته أو تحفظه بيتسجل هنا"; textSize = 16f; setTextColor(Ui.TEXT2); gravity = Gravity.CENTER
+            text = tr("الفهرس فاضي\nأي ملف تبعته أو تحفظه بيتسجل هنا", "The archive is empty\nAny file you send or save appears here"); textSize = 16f; setTextColor(Ui.TEXT2); gravity = Gravity.CENTER
         }
         frame.addView(empty, FrameLayout.LayoutParams(-1, -1))
         root.addView(frame, Ui.lp(-1, 0, 1f))
@@ -80,24 +80,24 @@ class ArchiveActivity : AppCompatActivity() {
     }
 
     private fun actions(doc: Archive.Doc) {
-        val items = arrayOf("👁 فتح", "واتساب", "تليجرام", "مشاركة أخرى", "✏ تغيير الاسم", "🗑 حذف")
+        val items = arrayOf(tr("👁 فتح", "👁 Open"), tr("واتساب", "WhatsApp"), tr("تليجرام", "Telegram"), tr("مشاركة أخرى", "Other apps"), tr("✏ تغيير الاسم", "✏ Rename"), tr("🗑 حذف", "🗑 Delete"))
         AlertDialog.Builder(this).setTitle(doc.name).setItems(items) { _, w ->
             when (w) {
                 0 -> Sharer.view(this, doc.pdf, doc.name)
-                1 -> Sharer.send(this, doc.pdf, doc.name, Sharer.WHATSAPP, "واتساب")
-                2 -> Sharer.send(this, doc.pdf, doc.name, Sharer.TELEGRAM, "تليجرام")
+                1 -> Sharer.send(this, doc.pdf, doc.name, Sharer.WHATSAPP, tr("واتساب", "WhatsApp"))
+                2 -> Sharer.send(this, doc.pdf, doc.name, Sharer.TELEGRAM, tr("تليجرام", "Telegram"))
                 3 -> Sharer.send(this, doc.pdf, doc.name, emptyList(), "")
-                4 -> Sharer.askName(this, "اسم الملف", doc.name, "حفظ") { n ->
+                4 -> Sharer.askName(this, tr("اسم الملف", "File name"), doc.name, tr("حفظ", "Save")) { n ->
                     doc.name = n
                     if (Archive.sessionDocId == doc.id) Archive.sessionName = n
                     load()
                 }
-                5 -> AlertDialog.Builder(this).setMessage("تمسح «${doc.name}» من الفهرس؟")
-                    .setPositiveButton("امسح") { _, _ ->
+                5 -> AlertDialog.Builder(this).setMessage(tr("تمسح «${doc.name}» من الفهرس؟", "Delete \"${doc.name}\" from the archive?"))
+                    .setPositiveButton(tr("امسح", "Delete")) { _, _ ->
                         if (Archive.sessionDocId == doc.id) Archive.sessionDocId = null
                         Archive.delete(doc); load()
                     }
-                    .setNegativeButton("لأ", null).show()
+                    .setNegativeButton(tr("لأ", "No"), null).show()
             }
         }.show()
     }
@@ -130,8 +130,8 @@ class ArchiveActivity : AppCompatActivity() {
             h.title.text = doc.name
             val date = Ui.stampAr(Date(doc.pdf.lastModified()))
             val kb = doc.pdf.length() / 1024
-            val size = if (kb > 1024) String.format(Locale.US, "%.1f ميجا", kb / 1024.0) else "$kb كيلو"
-            h.sub.text = Ui.ar("${doc.pages} صفحة · $size · $date")
+            val size = if (kb > 1024) String.format(Locale.US, tr("%.1f ميجا", "%.1f MB"), kb / 1024.0) else tr("$kb كيلو", "$kb KB")
+            h.sub.text = Ui.ar(tr("${doc.pages} صفحة · $size · $date", "${cnt(doc.pages, "page")} · $size · $date"))
             h.img.tag = doc.id
             val cached = thumbCache.get(doc.id)
             if (cached != null) h.img.setImageBitmap(cached) else {

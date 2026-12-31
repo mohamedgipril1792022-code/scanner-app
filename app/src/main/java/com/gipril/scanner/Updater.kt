@@ -48,14 +48,14 @@ object Updater {
                     if (a.isFinishing) return@post
                     if (v > BuildConfig.VERSION_NO) {
                         AlertDialog.Builder(a)
-                            .setTitle(Ui.ar("فيه نسخة جديدة: نسخة $v"))
-                            .setMessage(Ui.ar("اتعملت يوم $date\nأنت على نسخة ${BuildConfig.VERSION_NO}"))
-                            .setPositiveButton("حدّث دلوقتي") { _, _ -> download(a) }
-                            .setNegativeButton("بعدين", null).show()
-                    } else if (!silent) Toast.makeText(a, "أنت على آخر نسخة", Toast.LENGTH_SHORT).show()
+                            .setTitle(Ui.ar(tr("فيه نسخة جديدة: نسخة $v", "New version available: version $v")))
+                            .setMessage(Ui.ar(tr("اتعملت يوم $date\nأنت على نسخة ${BuildConfig.VERSION_NO}", "Released on $date\nYou have version ${BuildConfig.VERSION_NO}")))
+                            .setPositiveButton(tr("حدّث دلوقتي", "Update now")) { _, _ -> download(a) }
+                            .setNegativeButton(tr("بعدين", "Later"), null).show()
+                    } else if (!silent) Toast.makeText(a, tr("أنت على آخر نسخة", "You have the latest version"), Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
-                if (!silent) main.post { Toast.makeText(a, "مفيش إنترنت أو حصلت مشكلة في الفحص", Toast.LENGTH_SHORT).show() }
+                if (!silent) main.post { Toast.makeText(a, tr("مفيش إنترنت أو حصلت مشكلة في الفحص", "No internet, or the check failed"), Toast.LENGTH_SHORT).show() }
             }
         }.start()
     }
@@ -63,15 +63,15 @@ object Updater {
     private fun download(a: Activity) {
         if (Build.VERSION.SDK_INT >= 26 && !a.packageManager.canRequestPackageInstalls()) {
             AlertDialog.Builder(a)
-                .setMessage("علشان البرنامج يقدر يحدّث نفسه، فعّل «السماح بالتثبيت من المصدر ده» في الشاشة اللي هتفتح، وبعدين ارجع ودوس تحديث تاني.")
-                .setPositiveButton("افتح الإعدادات") { _, _ ->
+                .setMessage(tr("علشان البرنامج يقدر يحدّث نفسه، فعّل «السماح بالتثبيت من المصدر ده» في الشاشة اللي هتفتح، وبعدين ارجع ودوس تحديث تاني.", "To let the app update itself, turn on \"Allow from this source\" on the next screen, then come back and tap update again."))
+                .setPositiveButton(tr("افتح الإعدادات", "Open settings")) { _, _ ->
                     a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.packageName)))
-                }.setNegativeButton("إلغاء", null).show()
+                }.setNegativeButton(tr("إلغاء", "Cancel"), null).show()
             return
         }
         @Suppress("DEPRECATION")
         val dlg = ProgressDialog(a).apply {
-            setMessage("بينزّل النسخة الجديدة…"); setProgressStyle(ProgressDialog.STYLE_HORIZONTAL)
+            setMessage(tr("بينزّل النسخة الجديدة…", "Downloading the new version…")); setProgressStyle(ProgressDialog.STYLE_HORIZONTAL)
             max = 100; setCancelable(false); show()
         }
         Thread {
@@ -100,7 +100,7 @@ object Updater {
                     })
                 }
             } catch (e: Exception) {
-                main.post { dlg.dismiss(); Toast.makeText(a, "التنزيل فشل، جرّب تاني", Toast.LENGTH_LONG).show() }
+                main.post { dlg.dismiss(); Toast.makeText(a, tr("التنزيل فشل، جرّب تاني", "Download failed, try again"), Toast.LENGTH_LONG).show() }
             }
         }.start()
     }

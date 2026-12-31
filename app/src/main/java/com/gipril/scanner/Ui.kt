@@ -11,6 +11,7 @@ import android.widget.TextView
 
 object Ui {
     fun ar(s: String): String {
+        if (Lang.en) return s
         val d = "٠١٢٣٤٥٦٧٨٩"
         return s.map { if (it in '0'..'9') d[it - '0'] else it }.joinToString("")
     }
@@ -19,15 +20,15 @@ object Ui {
 
     /** التاريخ بالشكل اللي المستخدم طلبه: ١٠_١٢_٢٠٢٦
      *  بنلفّه بعلامات عزل عشان الأرقام والشرطات ما يتقلبوش في نص عربي */
-    fun dateText(s: String): String = "\u2066" + ar(s.replace("-", "_")) + "\u2069"
+    fun dateText(s: String): String = "\u2066" + (if (Lang.en) s else ar(s.replace("-", "_"))) + "\u2069"
 
     fun dateAr(d: java.util.Date): String =
         "\u2066" + ar(java.text.SimpleDateFormat("dd_MM_yyyy", java.util.Locale.US).format(d)) + "\u2069"
 
     fun stampAr(d: java.util.Date): String =
-        "\u2066" + ar(java.text.SimpleDateFormat("dd_MM_yyyy  HH:mm", java.util.Locale.US).format(d)) + "\u2069"
+        "\u2066" + ar(java.text.SimpleDateFormat(if (Lang.en) "dd-MM-yyyy  HH:mm" else "dd_MM_yyyy  HH:mm", java.util.Locale.US).format(d)) + "\u2069"
 
-    fun versionLabel() = ar("نسخة ${BuildConfig.VERSION_NO}") + " · " + dateText(BuildConfig.BUILD_DATE.substringBefore(" "))
+    fun versionLabel() = ar(tr("نسخة ${BuildConfig.VERSION_NO}", "Version ${BuildConfig.VERSION_NO}")) + " · " + dateText(BuildConfig.BUILD_DATE.substringBefore(" "))
 
     fun bigButton(ctx: Context, text: String, color: Int, sizeSp: Float = 18f): Button =
         Button(ctx).apply {

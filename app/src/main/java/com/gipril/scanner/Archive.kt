@@ -28,7 +28,7 @@ object Archive {
     }
 
     fun defaultName(id: Long): String =
-        "سكانر " + Ui.dateAr(Date(id))
+        tr("سكانر ", "Scan ") + Ui.dateAr(Date(id))
 
     /** اسم افتراضي مش مكرر: «سكانر ١٠_١٢_٢٠٢٦»، ولو موجود يبقى «سكانر ١٠_١٢_٢٠٢٦ 2» */
     fun uniqueName(id: Long): String {
@@ -55,7 +55,7 @@ object Archive {
         set(v) { File(sessionFile.parentFile, "session_name.txt").let { if (v.isNullOrBlank()) it.delete() else it.writeText(v.trim()) } }
 
     /** اسم ينفع يبقى اسم ملف */
-    fun safeFileName(n: String) = n.replace(Regex("[\\/:*?\"<>|#&'%]"), " ").replace(Regex("\\s+"), " ").trim().ifEmpty { "مسح" }
+    fun safeFileName(n: String) = n.replace(Regex("[\\/:*?\"<>|#&'%]"), " ").replace(Regex("\\s+"), " ").trim().ifEmpty { tr("مسح", "Scan") }
 
     /** يحفظ صفحات جاهزة كمستند في الفهرس ويرجّعه */
     fun save(scans: List<File>, id: Long = sessionDocId ?: System.currentTimeMillis()): Doc? {

@@ -73,6 +73,54 @@ object Flat {
         return out
     }
 
+    /** نسخة 39: سطور الكلام نفسها: أكتف صف حبر (خط الأساس) كل 25 بكسل */
+    private fun textLines(ink0: Mat): List<Curve> {
+        val w = ink0.cols(); val h = ink0.rows(); val k = Mat.ones(1, 25, CvType.CV_8U); val m = Mat()
+        Imgproc.morphologyEx(ink0, m, Imgproc.MORPH_CLOSE, k); Imgproc.morphologyEx(m, m, Imgproc.MORPH_OPEN, k); k.release()
+        val lab = Mat(); val st = Mat(); val cen = Mat(); val n = Imgproc.connectedComponentsWithStats(m, lab, st, cen, 8, CvType.CV_32S); m.release(); cen.release()
+        val S = IntArray(n * 5); st.get(0, 0, S); st.release(); val L = IntArray(w * h); lab.get(0, 0, L); lab.release(); val I = ByteArray(w * h); ink0.get(0, 0, I)
+        val out = ArrayList<Curve>()
+        for (i in 1 until n) {
+            val x = S[i * 5]; val y = S[i * 5 + 1]; val cw = S[i * 5 + 2]; val ch = S[i * 5 + 3]; if (cw < 200 || ch > 70 || ch < 6) continue
+            val xs = ArrayList<Double>(); val ys = ArrayList<Double>(); var c = 0
+            while (c < cw - 50) {
+                val p = IntArray(ch + 2); for (r in 0 until ch) for (q in x + c until x + c + 50) if (L[(y + r) * w + q] == i && I[(y + r) * w + q].toInt() != 0) p[r + 1]++
+                var b = -1; var bv = 40; for (r in 1..ch) { val v = p[r - 1] + 2 * p[r] + p[r + 1]; if (v > bv) { bv = v; b = r - 1 } }
+                if (b >= 0) { xs.add(x + c + 25.0); ys.add(y + b.toDouble()) }; c += 25
+            }
+            if (ys.size < 6) continue
+            val z = DoubleArray(ys.size) { j -> val t = ys.subList(max(0, j - 1), min(ys.size, j + 2)).sorted(); t[t.size / 2] }
+            out += Curve(xs.toDoubleArray(), z)
+        }
+        return out
+    }
+
+    /** أرقام الخانات: كل الأرقام نفس الطول، فلو ميل أولها من فوق زي ميلها من تحت يبقى ده ميل الورقة هنا */
+    private fun numbers(ink0: Mat): List<Curve> {
+        val w = ink0.cols(); val h = ink0.rows(); val k = Mat.ones(1, 7, CvType.CV_8U); val m = Mat(); Imgproc.morphologyEx(ink0, m, Imgproc.MORPH_CLOSE, k); k.release()
+        val lab = Mat(); val st = Mat(); val cen = Mat(); val n = Imgproc.connectedComponentsWithStats(m, lab, st, cen, 8, CvType.CV_32S); m.release(); cen.release()
+        val S = IntArray(n * 5); st.get(0, 0, S); st.release(); val L = IntArray(w * h); lab.get(0, 0, L); lab.release(); val out = ArrayList<Curve>()
+        for (i in 1 until n) {
+            val x = S[i * 5]; val y = S[i * 5 + 1]; val cw = S[i * 5 + 2]; val ch = S[i * 5 + 3]; if (cw !in 20..80 || ch !in 8..45) continue
+            val t = DoubleArray(cw) { Double.NaN }; val b = DoubleArray(cw)
+            for (c in 0 until cw) for (r in y until y + ch) if (L[r * w + x + c] == i) { if (t[c].isNaN()) t[c] = r.toDouble(); b[c] = r.toDouble() }
+            if (t.any { it.isNaN() }) continue
+            // أعلى وأوطى نقطة في كل حتة قد رقم
+            val a = 9; val xs = (0..cw - a).map { it + a / 2.0 }; if (xs.size < 10) continue
+            val up = xs.indices.map { j -> (j until j + a).minOf { t[it] } }; val dn = xs.indices.map { j -> (j until j + a).maxOf { b[it] } }
+            fun fit(v: List<Double>): Pair<Double, Double> { val mx = xs.average(); val my = v.average(); val s = xs.indices.sumOf { (xs[it] - mx) * (v[it] - my) } / xs.sumOf { (it - mx) * (it - mx) }; return s to xs.indices.maxOf { abs(my + s * (xs[it] - mx) - v[it]) } }
+            val (s1, e1) = fit(up); val (s2, e2) = fit(dn)
+            if (e1 > 2.2 || e2 > 2.2 || abs(s1 - s2) > 0.06 || abs(s1) > 0.5) continue
+            val s = (s1 + s2) / 2; val my = (up.average() + dn.average()) / 2
+            out += Curve(DoubleArray(4) { x + cw * (it + .5) / 4 }, DoubleArray(4) { my + s * cw * ((it + .5) / 4 - .5) })
+        }
+        return out
+    }
+
+    /** قد إيه سطور الكلام متموّجة (بكسل على عرض 1000) */
+    private fun wave(T: List<Curve>): Double { val L = T.filter { it.len > 280 }; if (L.size < 5) return 0.0
+        return L.sumOf { c -> val t = c.y.sorted(); val m = t[t.size / 2]; c.y.sumOf { abs(it - m) } / c.y.size } / L.size }
+
     /** مصفوفة النعومة: الشبكة ماتتنيش إلا بقدر الحاجة */
     private val smooth: Array<DoubleArray> by lazy {
         val M = Array(N) { DoubleArray(N) }
@@ -88,7 +136,7 @@ object Flat {
     }
 
     /** شبكة D بحيث (ص - D) ثابت على كل خط. null لو الحل مش منطقي */
-    private fun solve(C: List<Curve>, w: Int, h: Int): DoubleArray? {
+    private fun solve(C: List<Curve>, w: Int, h: Int, text: List<Curve> = emptyList(), stiff: Double = 1.0, nums: List<Curve> = emptyList()): DoubleArray? {
         val idx = ArrayList<IntArray>(); val cf = ArrayList<DoubleArray>(); val tv = ArrayList<Double>()
         fun node(x: Double, y: Double, s: Double, I: IntArray, F: DoubleArray, o: Int) {
             val u = (x / w * (GX - 1)).coerceIn(0.0, GX - 1 - 1e-6); val v = (y / h * (GY - 1)).coerceIn(0.0, GY - 1 - 1e-6)
@@ -104,10 +152,16 @@ object Flat {
                 idx += I; cf += F; tv += c.y[i] - c.y[i + g]; i += 2
             }
         }
+        for (c in text) for (g in intArrayOf(4, 10)) for (i in 0 until c.x.size - g) {
+            val I = IntArray(8); val F = DoubleArray(8); node(c.x[i], c.y[i], 1.0, I, F, 0); node(c.x[i + g], c.y[i + g], -1.0, I, F, 4)
+            idx += I; cf += F; tv += c.y[i] - c.y[i + g]
+        }
+        // الرقم قصير فعيّنته واحدة: بنكبّر فرقه ووزنه عشان يبان جنب خطوط الجدول الطويلة
+        for (c in nums) { val k = 4.0; val I = IntArray(8); val F = DoubleArray(8); node(c.x[0], c.y[0], k, I, F, 0); node(c.x[3], c.y[3], -k, I, F, 4); idx += I; cf += F; tv += k * (c.y[0] - c.y[3]) }
         val n = tv.size; if (n < 20) return null
         val W = DoubleArray(n) { 1.0 }; var D = DoubleArray(N)
         for (pass in 0 until 8) {
-            val A = Array(N) { smooth[it].copyOf() }; val b = DoubleArray(N)
+            val A = Array(N) { val r = smooth[it].copyOf(); if (stiff != 1.0) for (k in r.indices) r[k] *= stiff; r }; val b = DoubleArray(N)
             for (r in 0 until n) { val I = idx[r]; val F = cf[r]; val ww = W[r]
                 for (p in 0 until 8) { val k = ww * F[p]; b[I[p]] += k * tv[r]; val row = A[I[p]]; for (q in 0 until 8) row[I[q]] += k * F[q] } }
             D = chol(A, b) ?: return null
@@ -164,15 +218,20 @@ object Flat {
         val rx = FloatArray(w) { it.toFloat() }
         for (y in 0 until h) { ix.put(y, 0, rx); iy.put(y, 0, FloatArray(w) { _ -> y.toFloat() }) }
         var TX = ix.clone(); var TY = iy.clone(); var cur = s0.clone(); var did = false
-        var b0 = 0.0
+        var b0 = 0.0; var table = false
         for (round in 0..3) {
             val m = ink(cur); val H = curves(m); val mt = Mat(); Core.transpose(m, mt); m.release(); val V = curves(mt); mt.release()
+            val m15 = Mat(); Imgproc.adaptiveThreshold(cur, m15, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
             val longH = H.filter { it.len >= 150 }; val longV = V.filter { it.len >= 150 }
             if (round == 0) {
-                if (longH.size < 5 || longH.sumOf { it.len } < 2500) break
-                b0 = bend(H) + bend(V)
-            } else if (round == 3) { if (bend(H) + bend(V) > 0.9 * b0) did = false; break }
-            val D = solve(H, w, h); val E = if (longV.size >= 3) solve(V, h, w) else null
+                table = longV.size >= 1 && longH.size >= 5 && longH.sumOf { it.len } >= 2500
+                b0 = if (table) bend(H) + bend(V) else wave(textLines(m15))
+                if (!table && b0 < 0.9) { m15.release(); break }
+            } else if (round == 3) { if (table && bend(H) + bend(V) > 0.9 * b0 || !table && wave(textLines(m15)) > 0.85 * b0) did = false; m15.release(); break }
+            val D: DoubleArray?; val E: DoubleArray?
+            if (table) { D = solve(H, w, h, emptyList(), 1.0, numbers(m15)); E = if (longV.size >= 3) solve(V, h, w) else null }
+            else { D = solve(longH, w, h, textLines(m15), 6.0); E = null }
+            m15.release()
             if (D == null && E == null) break
             val d = field(D, w, h); val e0 = field(E, h, w); val e = Mat(); Core.transpose(e0, e); e0.release()
             var X = ix.clone(); var Y = iy.clone()

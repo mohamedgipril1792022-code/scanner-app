@@ -106,7 +106,7 @@ object Whiten {
         val w = near.cols(); val h = near.rows(); val c = near.channels()
         val a = ByteArray(w * h * c); near.get(0, 0, a); val b = ByteArray(w * h * c); fs.get(0, 0, b); fs.release()
         // 1 = ورق (أو ظل عليه)، 0 = حتة حبر مليانة
-        val ok = ByteArray(w * h)
+        val ok = ByteArray(w * h); val dim = ByteArray(w * h)
         for (i in 0 until w * h) {
             var mx = 0f; var mn = 9f; var sum = 0f
             for (j in 0 until c) {
@@ -114,6 +114,15 @@ object Whiten {
                 if (r > mx) mx = r; if (r < mn) mn = r; sum += r
             }
             ok[i] = if (sum / c < SOLID || (mx - mn) / max(mx, 0.01f) > TINTED) 0 else 1
+            if (sum / c < 0.66f) dim[i] = 1
+        }
+        // نسخة 39: شريط الترويسة المطبوع (عريض ورفيع وفي أول الصفحة) حبر مش ضل، حتى لو رمادي
+        run {
+            val dm = Mat(h, w, CvType.CV_8U); dm.put(0, 0, dim); val lb = Mat(); val st = Mat(); val ce = Mat()
+            val n = Imgproc.connectedComponentsWithStats(dm, lb, st, ce, 8, CvType.CV_32S); val l = IntArray(w * h); lb.get(0, 0, l); val s0 = IntArray(n * 5); st.get(0, 0, s0)
+            dm.release(); lb.release(); st.release(); ce.release()
+            val band = BooleanArray(n) { k -> k > 0 && s0[k * 5 + 2] > 0.4 * w && s0[k * 5 + 3] in (0.025 * h).toInt()..(0.16 * h).toInt() && s0[k * 5 + 1] < 0.1 * h && s0[k * 5 + 4] > 0.006 * w * h && s0[k * 5 + 4] > 0.03 * h * s0[k * 5 + 2] }
+            if (band.any { it }) for (i in l.indices) if (band[l[i]]) ok[i] = 0
         }
         val m = Mat(h, w, CvType.CV_8U); m.put(0, 0, ok)
         val holes = w * h - Core.countNonZero(m)
@@ -312,6 +321,13 @@ object Whiten {
             kill[k] = x <= 2 || y <= 2 || x + cw >= w - 2 || y + ch >= h - 2
         }
         val l = IntArray(w * h); lab.get(0, 0, l)
+        // نسخة 39: شريط الترويسة المطبوع مايتشالش (لو لازق في الحرف بطوله كله يبقى ترابيزة مش ترويسة)
+        for (k in 1 until n) if (kill[k]) {
+            val x = st.get(k, 0)[0].toInt(); val y = st.get(k, 1)[0].toInt(); val cw = st.get(k, 2)[0].toInt(); val ch = st.get(k, 3)[0].toInt()
+            if (cw < 0.4 * w || ch > 0.16 * h || st.get(k, 4)[0] < 0.03 * h * cw || y > 0.1 * h) continue
+            val rim = (x until x + cw).count { c -> (0..2).any { l[it * w + c] == k } }
+            if (rim < 0.75 * cw) kill[k] = false
+        }
         a.put(0, 0, ByteArray(w * h) { if (kill[l[it]]) -1 else 0 })
         lab.release(); st.release(); cen.release()
         return a

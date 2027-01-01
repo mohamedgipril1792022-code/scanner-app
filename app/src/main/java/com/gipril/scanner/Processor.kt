@@ -1610,7 +1610,7 @@ object Processor {
     }
 
     /** يكبّر الأركان لحد ما مايبقاش فيه كلام مقصوص على أي حرف (5 مرات بالكتير) */
-    private fun fitToPrint(rgba: Mat, q0: Array<Point>): Array<Point> {
+    private fun fitToPrint(rgba: Mat, q0: Array<Point>, lock: BooleanArray = BooleanArray(4)): Array<Point> {
         var q = q0
         // نسخة صغيرة تكفي للفحص وأسرع
         val sc = minOf(1.0, 1400.0 / max(rgba.cols(), rgba.rows()))
@@ -1623,7 +1623,7 @@ object Processor {
                 val wp = warp(smallG, Array(4) { Point(q[it].x * W, q[it].y * H) })
                 val g = enhance(wp, 1000); wp.release()
                 val cs = cutSides(g); g.release()
-                val bad = cs.filter { it.value.size >= 3 }
+                val bad = cs.filter { it.value.size >= 3 && !lock[listOf("top", "rig", "bot", "lef").indexOf(it.key)] }
                 if (bad.isEmpty()) break
                 var grew = false
                 for ((sd, ts) in bad) {
@@ -1707,7 +1707,7 @@ object Processor {
      * لو حرفين متقابلين ماشيين مع بعض والاتنين التانيين لأ، الحرف الشاذ بيتعدل يبقى موازي للي قصاده
      * من عند الركن اللي بره أكتر (عشان مانقصش كلام).
      */
-    private fun fixOddEdge(q: Array<Point>, bw: Int, bh: Int): Array<Point> {
+    private fun fixOddEdge(q: Array<Point>, bw: Int, bh: Int, lock: BooleanArray): Array<Point> {
         val P = Array(4) { Point(q[it].x * bw, q[it].y * bh) }   // فوق-شمال، فوق-يمين، تحت-يمين، تحت-شمال
         fun ang(a: Point, b: Point) = Math.toDegrees(Math.atan2(b.y - a.y, b.x - a.x))
         fun angV(a: Point, b: Point) = Math.toDegrees(Math.atan2(b.x - a.x, b.y - a.y))
@@ -1723,6 +1723,7 @@ object Processor {
         if (abs(at - ab) > 8 && abs(at + ab) > 8 && abs(al - ar) < 3) {
             val exp = -(al + ar) / 2   // ميل الحرف الأفقي المتوقع من الحرفين الرأسيين
             val topBad = abs(at - exp) > abs(ab - exp)
+            if (lock[if (topBad) 0 else 2]) return q      // نسخة 39: واقف على حرف ورقة فعلًا، يبقى الميل ده حقيقي
             val (good0, good1) = if (topBad) P[3] to P[2] else P[0] to P[1]
             val dx = good1.x - good0.x; val dy = good1.y - good0.y
             // الركن اللي بره أكتر: فوق = الأعلى، تحت = الأوطى (بالنسبة لاتجاه الحرف السليم)
@@ -1735,6 +1736,7 @@ object Processor {
         } else if (abs(al - ar) > 8 && abs(al + ar) > 8 && abs(at - ab) < 3) {
             val exp = -(at + ab) / 2
             val leftBad = abs(al - exp) > abs(ar - exp)
+            if (lock[if (leftBad) 3 else 1]) return q
             val (good0, good1) = if (leftBad) P[1] to P[2] else P[0] to P[3]
             val dx = good1.x - good0.x; val dy = good1.y - good0.y
             val c0 = if (leftBad) P[0] else P[1]; val c1 = if (leftBad) P[3] else P[2]
@@ -1773,9 +1775,13 @@ object Processor {
         val rgba = Mat(); Utils.bitmapToMat(bmp, rgba)
         val bw = bmp.width; val bh = bmp.height
         bmp.recycle()
+        var lock = BooleanArray(4)
         // نسخة 22: مفيش توسيع ثابت للأركان (كان بيدخّل الورق اللي تحت)؛ بنوسّع بس الناحية اللي قاصّة كلام
-        if (manual == null && digital == null && !isFullFrame(q)) q = fitToPrint(rgba, q)
-        if (manual == null && digital == null) q = fixOddEdge(q, bw, bh)
+        if (manual == null && digital == null && !isFullFrame(q)) {
+            // نسخة 39: نتأكد الأول إن كل ناحية واقفة على حرف ورقة، واللي واقفة ماتتوسّعش
+            val sd = Sides.check(rgba, q); lock = sd.lock; q = fitToPrint(rgba, sd.quad, sd.lock)
+        }
+        if (manual == null && digital == null) q = fixOddEdge(q, bw, bh, lock)
         val qa = Array(4) { Point(q[it].x * bw, q[it].y * bh) }
         // نسخة 23: الصورة بتتحول رمادي الأول وبعدين تتمط (لون واحد بدل 4، أسرع وأخف على الذاكرة). الألوان بس لو مطلوبة
         val small = manual == null && digital == null && normArea(q) < 0.3

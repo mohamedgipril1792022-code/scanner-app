@@ -231,7 +231,7 @@ object Whiten {
      * نسخة 34: السواد اللي داخل من بره الورقة (ركبة، سجادة، شنطة) وواصل لحرف الصفحة بيتشال من الصورتين.
      * الشريط المطبوع بعرض الصفحة (زي رأس شركة) بيتساب.
      */
-    fun clearBlobs(g: Mat, look: Mat) {
+    fun clearBlobs(g: Mat, look: Mat, sure: Boolean = false) {
         val lg = gray(look)
         val s = min(1.0, 900.0 / max(lg.cols(), lg.rows()))
         val a = Mat(); Imgproc.resize(lg, a, Size(), s, s, Imgproc.INTER_AREA); lg.release()
@@ -239,7 +239,8 @@ object Whiten {
         Imgproc.threshold(a, a, 150.0, 255.0, Imgproc.THRESH_BINARY_INV)
         // نسبة السواد حوالين كل نقطة: الكلام أقل من كده بكتير
         val d = Mat(); Imgproc.blur(a, d, Size(17.0, 17.0))
-        Imgproc.threshold(d, d, 0.42 * 255, 255.0, Imgproc.THRESH_BINARY)
+        // نسخة 39: لو الأركان متأكدين منها، مانشيلش غير السواد المصمت (البرواز المزخرف والرسومات فيها بياض)
+        Imgproc.threshold(d, d, (if (sure) 0.9 else 0.42) * 255, 255.0, Imgproc.THRESH_BINARY)
         val lab = Mat(); val st = Mat(); val cen = Mat()
         val n = Imgproc.connectedComponentsWithStats(d, lab, st, cen, 8, CvType.CV_32S); cen.release()
         val kill = BooleanArray(n); var any = false

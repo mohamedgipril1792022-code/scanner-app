@@ -1814,8 +1814,9 @@ object Processor {
         val rl = rotateBy(look, deg); if (rl !== look) look.release(); look = rl
         clean(0.03)
         Whiten.clearEdges(g, look)
-        Whiten.clearBlobs(g, look)
-        Whiten.clearSpeckle(g, look)
+        // نسخة 39: لو النواحي الأربعة على حرف الورقة فعلًا، اللي جوه كله مطبوع (برواز مزخرف) مش سجادة ولا قماش
+        Whiten.clearBlobs(g, look, lock.all { it })
+        if (!lock.all { it }) Whiten.clearSpeckle(g, look)
         // نسخة 35: كلام الورقة اللي تحت يتشال قبل حساب الميل (كان بيلخبطه)
         if (!small) try { Sheets.clearForeign(g, look) } catch (_: Throwable) {}
         // نسخة 24: الصفحة تبان للمستخدم من هنا وهي لسه بتتعدل في الخلفية

@@ -1821,6 +1821,9 @@ object Processor {
         clean(0.02)
         if (!small) try {
             Sheets.clearForeign(g, look)
+            // نسخة 38: فرد انحناءات الورقة بخطوط الجدول، وشيل خط الطيّة اللي عند الدبوس
+            Flat.apply(g, look)?.let { (a, b) -> g.release(); look.release(); g = a; look = b }
+            Flat.corner(g, look)
             Sheets.frame(g, look)?.let { look.release(); look = it }
         } catch (_: Throwable) {}
         g.release(); g = look

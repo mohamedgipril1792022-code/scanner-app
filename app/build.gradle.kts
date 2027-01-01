@@ -8,7 +8,7 @@ plugins {
 }
 
 // رقم النسخة: يتغير مع كل تحديث
-val versionNo = 37
+val versionNo = 38
 // فلاج البناء: abi32 = نسخة 32-بت (الأصل 64-بت)
 val abi32 = (project.findProperty("abi32") as String?) == "true"
 val buildDate: String = ZonedDateTime.now(ZoneId.of("Africa/Cairo"))
@@ -24,7 +24,7 @@ android {
         targetSdk = 34
         // رقم البناء الرسمي ما ينزلش تحت 90 عشان يتركب فوق أي تجريبية (الرسمية 20 كانت 40، وتجريبية 21 = 41، و22 = 42، و23 = 43، و24 و25 رسمي = 50، وتجريبية 26 = 60، ورسمي 26 = 70، ورسمي 36 = 80، وتجريبية 37 = 81)
         versionCode = (project.findProperty("vc") as String?)?.toInt()
-            ?: maxOf(90, (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt())
+            ?: maxOf(100, (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt())
         versionName = "$versionNo"
         buildConfigField("int", "VERSION_NO", "$versionNo")
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")

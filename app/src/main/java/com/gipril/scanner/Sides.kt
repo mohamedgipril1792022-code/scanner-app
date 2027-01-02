@@ -138,14 +138,18 @@ object Sides {
         val k = 1000.0 / max(rgba.cols(), rgba.rows()); val im = Mat(); Imgproc.resize(rgba, im, Size(), k, k, Imgproc.INTER_AREA); Imgproc.cvtColor(im, im, Imgproc.COLOR_RGBA2BGR)
         try {
             val f = flat(im, q0); var q = q0; val sc = Array(4) { score(f, it) }
+            // نسخة 40: خط جدول باهت مش حرف ورقة: لو مفيش فرق لون حقيقي يبقى مشكوك فيه ونسأل لون الورقة
             val moved = BooleanArray(4); val weak = (0..3).filter { sc[it].edge < .62 }
-            if (weak.isNotEmpty()) {
+            val blank = (0..3).filter { it !in weak && sc[it].strong < .5 && sc[it].fine < .9 && sc[it].out < .03 && sc[it].inA < .05 }
+            // ناحية واحدة بس ممكن تبقى ورقة بيضا فوق ورقة بيضا فعلًا، اتنين مع بعض يبقى النموذج وقف على الجدول
+            val soft = (if (blank.size + weak.size >= 2) blank else emptyList()) + (0..3).filter { it !in weak && sc[it].strong < .3 && sc[it].inA > .35 }
+            if (weak.isNotEmpty() || soft.isNotEmpty()) {
                 val line = Array(4) { q0[it] to q0[(it + 1) % 4] }
                 val b = sheet(im, q0)
                 val fb = if (b != null && quadArea(b) < 1.7 * quadArea(q0)) flat(im, b) else null
-                if (b != null && fb != null && (0..3).all { s -> var z = 0.0; for (t in -10..10 step 2) for (g in -8..8) z = max(z, strong(fb, s, t, g * .0125)); z >= .9 }) {
+                if (b != null && fb != null && (0..3).all { s -> if (atBorder(b, s)) return@all true; var z = 0.0; for (t in -10..10 step 2) for (g in -8..8) z = max(z, strong(fb, s, t, g * .0125)); z >= .9 }) {
                     // نغيّر الناحية اللي مش على حرف أو اللي قاصّة كلام، والباقي يفضل زي ما هو
-                    for (s in 0..3) if ((s in weak || sc[s].inA > .35) && outward(q0, b, s) > -.01) { line[s] = b[s] to b[(s + 1) % 4]; moved[s] = true }
+                    for (s in 0..3) if ((s in weak || s in soft || sc[s].inA > .35) && outward(q0, b, s) > -.01) { line[s] = b[s] to b[(s + 1) % 4]; moved[s] = true }
                 } else for (s in weak) {
                     if (sc[s].edge > .3) continue
                     // أبعد حرف واضح جدًا بره (الشريط الغامق بتاع الترويسة حرفه الجوّاني مش هو حرف الورقة)
@@ -167,9 +171,22 @@ object Sides {
             }
             val lock = BooleanArray(4) { moved[it] || sc[it].edge >= .76 || (sc[it].edge >= .59 && sc[it].out > .4) }
             // كتابة أو برواز لازقين في الحرف: نسيب سنة أمان عشان مايتقصش منهم حاجة
-            for (s in 0..3) if (lock[s] && !moved[s] && sc[s].inA > .35) q = push(q, s, if (sc[s].edge < .76) .022 else .011)
+            for (s in 0..3) if (lock[s] && !moved[s] && sc[s].inA > .35) q = push(q, s, if (sc[s].edge < .76 || s in soft) clear(f, s) else .011)
             return Out(q, lock)
         } catch (e: Throwable) { return Out(q0, BooleanArray(4)) } finally { im.release() }
+    }
+
+    /** الناحية دي على حرف الصورة نفسها (الورقة أكبر من الكادر) */
+    private fun atBorder(b: Array<Point>, s: Int): Boolean { val p = b[s]; val r = b[(s + 1) % 4]
+        return max(p.x, r.x) < .015 || min(p.x, r.x) > .985 || max(p.y, r.y) < .015 || min(p.y, r.y) > .985 }
+
+    /** نسخة 40: نخرج لبره لحد أول صف مفيهوش كلام مقطوع (بحد أقصى 7%) */
+    private fun clear(f: Flatd, s: Int): Double {
+        for (t in 0..34) {
+            var c = 0; for (x in M + 10 until M + S - 10) if ((-1..1).any { (f.bh[at(s, x, M - t + it)].toInt() and 255) > 28 }) c++
+            if (c < .035 * S) return max(.022, t.toDouble() / S + .008)
+        }
+        return .022
     }
 
     private fun push(q: Array<Point>, s: Int, f: Double): Array<Point> {

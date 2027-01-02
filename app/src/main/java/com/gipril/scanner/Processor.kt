@@ -1822,7 +1822,11 @@ object Processor {
         // نسخة 24: الصفحة تبان للمستخدم من هنا وهي لسه بتتعدل في الخلفية
         if (preview != null) try { preview(look) } catch (_: Throwable) {}
         // نسخة 23: تعديل الميل والسطور على نسخة صغيرة، وتعديل واحد بالحجم الكامل، والقص على الورقة نفسها
-        val (sp, sl) = straightenPage(g, look); g.release(); look.release(); g = sp; look = sl
+        // نسخة 40: التعديل بيقيس الميل من تحت وبيمدّه لفوق، فساعات بيزوّده. ناخد نتيجته بس لو سطور الكلام بقت أعدل فعلًا
+        run {
+            val t0 = Flat.tiltOf(g); val (sp, sl) = straightenPage(g, look); val t1 = Flat.tiltOf(sp)
+            if (t0 >= 0 && t1 > t0 + 0.4) { sp.release(); sl.release() } else { g.release(); look.release(); g = sp; look = sl }
+        }
         cut(trimEdges(g))
         cut(trimDark(g))
         clean(0.02)

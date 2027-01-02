@@ -1,6 +1,6 @@
-name: Build test 39 APK
+name: Build test 40 APK
 
-# النسخة التجريبية (39): بتتبني من الفرع ده بس وبتنزل في إصدار تجريبي لوحده
+# النسخة التجريبية (40): بتتبني من الفرع ده بس وبتنزل في إصدار تجريبي لوحده
 # (الإصدار «latest» اللي البرنامج بيحدّث منه مش بيتلمس)
 on:
   push:
@@ -27,18 +27,18 @@ jobs:
           mkdir -p app/src/main/assets
           curl -L --fail -o app/src/main/assets/u2netp.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
           echo "8e83ca70e441ab06c318d82300c84806  app/src/main/assets/u2netp.onnx" | md5sum -c
-      # رقم البناء 92: أعلى من الرسمية 37 (90) والتجريبية 27 (71) و28 (72) و29 (73) و30 (74) و31 (75) و32 (76) و33 (77) و34 (78) و35 (79) و36 (80) و37 (81) و38 (91) عشان تتركب فوقها من غير ما تمسح البرنامج
+      # رقم البناء 93: أعلى من الرسمية 37 (90) والتجريبية 27 (71) و28 (72) و29 (73) و30 (74) و31 (75) و32 (76) و33 (77) و34 (78) و35 (79) و36 (80) و37 (81) و38 (91) و39 (92) عشان تتركب فوقها من غير ما تمسح البرنامج
       - name: Build
-        run: gradle assembleRelease -Pvc=92 --stacktrace
+        run: gradle assembleRelease -Pvc=93 --stacktrace
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk Scanner-test39.apk
+        run: cp app/build/outputs/apk/release/app-release.apk Scanner-test40.apk
       - name: Publish test release (not latest)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: test39
+          tag_name: test40
           target_commitish: ${{ github.sha }}
-          name: "My Scanner 39 - نسخة تجريبية"
-          body: "نسخة 39 التجريبية: الترويسة مابقتش تتقص، والورقة اللي تحت مابتدخلش في القص، وفرد الصفحات بسطور الكلام وأرقام الجداول. الإصدار الرسمي latest على نسخة 37."
+          name: "My Scanner 40 - نسخة تجريبية"
+          body: "نسخة 40 التجريبية: تصليح الميل اللي كان بيزيد في أول الصفحة، والورقة اللي ورا زجاج، والكلام اللي كان بيتقص عند الحرف. الإصدار الرسمي latest على نسخة 37."
           prerelease: true
           make_latest: false
-          files: Scanner-test39.apk
+          files: Scanner-test40.apk

@@ -73,22 +73,22 @@ object Flat {
         return out
     }
 
-    /** نسخة 39: سطور الكلام نفسها: أكتف صف حبر (خط الأساس) كل 25 بكسل */
+    /** نسخة 39: سطور الكلام نفسها: أكتف صف حبر (خط الأساس) كل 20 بكسل. نسخة 40: السطر المايل أوي مابيترفضش */
     private fun textLines(ink0: Mat): List<Curve> {
-        val w = ink0.cols(); val h = ink0.rows(); val k = Mat.ones(1, 25, CvType.CV_8U); val m = Mat()
-        Imgproc.morphologyEx(ink0, m, Imgproc.MORPH_CLOSE, k); Imgproc.morphologyEx(m, m, Imgproc.MORPH_OPEN, k); k.release()
+        val w = ink0.cols(); val h = ink0.rows(); val m = Mat()
+        Imgproc.morphologyEx(ink0, m, Imgproc.MORPH_CLOSE, Mat.ones(1, 21, CvType.CV_8U)); Imgproc.morphologyEx(m, m, Imgproc.MORPH_OPEN, Mat.ones(1, 15, CvType.CV_8U))
         val lab = Mat(); val st = Mat(); val cen = Mat(); val n = Imgproc.connectedComponentsWithStats(m, lab, st, cen, 8, CvType.CV_32S); m.release(); cen.release()
         val S = IntArray(n * 5); st.get(0, 0, S); st.release(); val L = IntArray(w * h); lab.get(0, 0, L); lab.release(); val I = ByteArray(w * h); ink0.get(0, 0, I)
         val out = ArrayList<Curve>()
         for (i in 1 until n) {
-            val x = S[i * 5]; val y = S[i * 5 + 1]; val cw = S[i * 5 + 2]; val ch = S[i * 5 + 3]; if (cw < 200 || ch > 70 || ch < 6) continue
+            val x = S[i * 5]; val y = S[i * 5 + 1]; val cw = S[i * 5 + 2]; val ch = S[i * 5 + 3]; if (cw < 130 || ch > 45 + 0.3 * cw || ch > 230 || ch < 6) continue
             val xs = ArrayList<Double>(); val ys = ArrayList<Double>(); var c = 0
-            while (c < cw - 50) {
-                val p = IntArray(ch + 2); for (r in 0 until ch) for (q in x + c until x + c + 50) if (L[(y + r) * w + q] == i && I[(y + r) * w + q].toInt() != 0) p[r + 1]++
-                var b = -1; var bv = 40; for (r in 1..ch) { val v = p[r - 1] + 2 * p[r] + p[r + 1]; if (v > bv) { bv = v; b = r - 1 } }
-                if (b >= 0) { xs.add(x + c + 25.0); ys.add(y + b.toDouble()) }; c += 25
+            while (c <= cw - 40) {
+                val p = IntArray(ch + 2); for (r in 0 until ch) for (q in x + c until x + c + 40) if (L[(y + r) * w + q] == i && I[(y + r) * w + q].toInt() != 0) p[r + 1]++
+                var b = -1; var bv = 35; for (r in 1..ch) { val v = p[r - 1] + 2 * p[r] + p[r + 1]; if (v > bv) { bv = v; b = r - 1 } }
+                if (b >= 0) { xs.add(x + c + 20.0); ys.add(y + b.toDouble()) }; c += 20
             }
-            if (ys.size < 6) continue
+            if (ys.size < 5) continue
             val z = DoubleArray(ys.size) { j -> val t = ys.subList(max(0, j - 1), min(ys.size, j + 2)).sorted(); t[t.size / 2] }
             out += Curve(xs.toDoubleArray(), z)
         }
@@ -117,9 +117,21 @@ object Flat {
         return out
     }
 
-    /** قد إيه سطور الكلام متموّجة (بكسل على عرض 1000) */
-    private fun wave(T: List<Curve>): Double { val L = T.filter { it.len > 280 }; if (L.size < 5) return 0.0
-        return L.sumOf { c -> val t = c.y.sorted(); val m = t[t.size / 2]; c.y.sumOf { abs(it - m) } / c.y.size } / L.size }
+    /** متوسط ميل سطور الكلام المحلي بالدرجات. سالب = مفيش كلام كفاية */
+    private fun tilt(T: List<Curve>): Double {
+        var s = 0.0; var n = 0
+        for (c in T) for (i in 0 until c.x.size - 4 step 2) { val v = ArrayList<Double>(); for (a in 0..2) for (b in a + 2..4) v += (c.y[i + b] - c.y[i + a]) / (c.x[i + b] - c.x[i + a]); v.sort()
+            s += min(15.0, Math.toDegrees(Math.atan(abs(v[v.size / 2])))); n++ }
+        return if (n < 12) -1.0 else s / n
+    }
+
+    private fun ink15(a: Mat): Mat { val m = Mat(); Imgproc.adaptiveThreshold(a, m, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0); return m }
+
+    /** ميل الكلام في صفحة كاملة (للمقارنة قبل وبعد أي تعديل) */
+    fun tiltOf(g: Mat): Double {
+        val a = Mat(); Imgproc.resize(g, a, Size(1000.0, Math.round(g.rows() * 1000.0 / g.cols()).toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+        val m = ink15(a); a.release(); val t = tilt(textLines(m)); m.release(); return t
+    }
 
     /** مصفوفة النعومة: الشبكة ماتتنيش إلا بقدر الحاجة */
     private val smooth: Array<DoubleArray> by lazy {
@@ -152,7 +164,7 @@ object Flat {
                 idx += I; cf += F; tv += c.y[i] - c.y[i + g]; i += 2
             }
         }
-        for (c in text) for (g in intArrayOf(4, 10)) for (i in 0 until c.x.size - g) {
+        for (c in text) for (g in intArrayOf(4, 12)) for (i in 0 until c.x.size - g) {
             val I = IntArray(8); val F = DoubleArray(8); node(c.x[i], c.y[i], 1.0, I, F, 0); node(c.x[i + g], c.y[i + g], -1.0, I, F, 4)
             idx += I; cf += F; tv += c.y[i] - c.y[i + g]
         }
@@ -173,7 +185,7 @@ object Flat {
         // الفرد مايبقاش أكتر من المعقول ومايقلبش صف فوق صف
         val cy = h.toDouble() / (GY - 1)
         for (j in 0 until GY - 1) for (i in 0 until GX) if (abs(D[(j + 1) * GX + i] - D[j * GX + i]) > 0.45 * cy) return null
-        if (D.any { abs(it) > 0.12 * h }) return null
+        if (D.any { abs(it) > 0.17 * h }) return null
         return D
     }
 
@@ -221,13 +233,13 @@ object Flat {
         var b0 = 0.0; var table = false
         for (round in 0..3) {
             val m = ink(cur); val H = curves(m); val mt = Mat(); Core.transpose(m, mt); m.release(); val V = curves(mt); mt.release()
-            val m15 = Mat(); Imgproc.adaptiveThreshold(cur, m15, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0)
+            val m15 = ink15(cur)
             val longH = H.filter { it.len >= 150 }; val longV = V.filter { it.len >= 150 }
             if (round == 0) {
                 table = longV.size >= 1 && longH.size >= 5 && longH.sumOf { it.len } >= 2500
-                b0 = if (table) bend(H) + bend(V) else wave(textLines(m15))
-                if (!table && b0 < 0.9) { m15.release(); break }
-            } else if (round == 3) { if (table && bend(H) + bend(V) > 0.9 * b0 || !table && wave(textLines(m15)) > 0.85 * b0) did = false; m15.release(); break }
+                b0 = if (table) bend(H) + bend(V) else tilt(textLines(m15))
+                if (!table && b0 < 0.6) { m15.release(); break }
+            } else if (round == 3) { if (table && bend(H) + bend(V) > 0.9 * b0 || !table && tilt(textLines(m15)) > 0.88 * b0) did = false; m15.release(); break }
             val D: DoubleArray?; val E: DoubleArray?
             if (table) { D = solve(H, w, h, emptyList(), 1.0, numbers(m15)); E = if (longV.size >= 3) solve(V, h, w) else null }
             else { D = solve(longH, w, h, textLines(m15), 6.0); E = null }

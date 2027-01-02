@@ -130,7 +130,8 @@ object Flat {
     /** ميل الكلام في صفحة كاملة (للمقارنة قبل وبعد أي تعديل) */
     fun tiltOf(g: Mat): Double {
         val a = Mat(); Imgproc.resize(g, a, Size(1000.0, Math.round(g.rows() * 1000.0 / g.cols()).toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
-        val m = ink15(a); a.release(); val t = tilt(textLines(m), 60); m.release()   // الورقة قليلة الكلام قياسها مش مضمون; return t
+        // الورقة قليلة الكلام قياسها مش مضمون
+        val m = ink15(a); a.release(); val t = tilt(textLines(m), 60); m.release(); return t
     }
 
     /** مصفوفة النعومة: الشبكة ماتتنيش إلا بقدر الحاجة */

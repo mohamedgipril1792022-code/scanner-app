@@ -118,11 +118,11 @@ object Flat {
     }
 
     /** متوسط ميل سطور الكلام المحلي بالدرجات. سالب = مفيش كلام كفاية */
-    private fun tilt(T: List<Curve>): Double {
+    private fun tilt(T: List<Curve>, least: Int = 12): Double {
         var s = 0.0; var n = 0
         for (c in T) for (i in 0 until c.x.size - 4 step 2) { val v = ArrayList<Double>(); for (a in 0..2) for (b in a + 2..4) v += (c.y[i + b] - c.y[i + a]) / (c.x[i + b] - c.x[i + a]); v.sort()
             s += min(15.0, Math.toDegrees(Math.atan(abs(v[v.size / 2])))); n++ }
-        return if (n < 12) -1.0 else s / n
+        return if (n < least) -1.0 else s / n
     }
 
     private fun ink15(a: Mat): Mat { val m = Mat(); Imgproc.adaptiveThreshold(a, m, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, 25, 15.0); return m }
@@ -130,7 +130,7 @@ object Flat {
     /** ميل الكلام في صفحة كاملة (للمقارنة قبل وبعد أي تعديل) */
     fun tiltOf(g: Mat): Double {
         val a = Mat(); Imgproc.resize(g, a, Size(1000.0, Math.round(g.rows() * 1000.0 / g.cols()).toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
-        val m = ink15(a); a.release(); val t = tilt(textLines(m)); m.release(); return t
+        val m = ink15(a); a.release(); val t = tilt(textLines(m), 60); m.release()   // الورقة قليلة الكلام قياسها مش مضمون; return t
     }
 
     /** مصفوفة النعومة: الشبكة ماتتنيش إلا بقدر الحاجة */

@@ -17,8 +17,8 @@ import kotlin.math.hypot
  */
 class CornerNet(ctx: Context) {
     private val env = OrtEnvironment.getEnvironment()
-    // نسخة 34: تلات موديلات بيصوّتوا: المتوازن (الأول) + متدرّب على رزم الورق الملفوفة + متدرّب على الأوضاع الصعبة
-    private val sessions: List<OrtSession> = listOf("corners_mix.onnx", "corners_stack.onnx", "corners_hard.onnx").map { f ->
+    // نسخة 41: التلاتة الأولانيين بيصوّتوا (متدرّبين على ملفات مفتوحة ورزم أبيض على أبيض)، والرابع (المتوازن) بيقترح أركان لوحده
+    private val sessions: List<OrtSession> = listOf("corners_file.onnx", "corners_stack.onnx", "corners_hard.onnx", "corners_mix.onnx").map { f ->
         env.createSession(ctx.assets.open(f).use { it.readBytes() }, OrtSession.SessionOptions().apply { setIntraOpNumThreads(4) })
     }
 
@@ -65,24 +65,27 @@ class CornerNet(ctx: Context) {
 
     private fun points(c: FloatArray) = Array(4) { Point(c[it * 2].toDouble().coerceIn(0.0, 1.0), c[it * 2 + 1].toDouble().coerceIn(0.0, 1.0)) }
 
-    /** يرجّع (أركان TL,TR,BR,BL بالنِسَب، احتمال وجود مستند). */
+    /** يرجّع (اقتراحات الأركان TL,TR,BR,BL بالنِسَب، احتمال وجود مستند). الأول رأي التصويت والتاني رأي الموديل المتوازن */
     @Synchronized
-    fun detect(src: Bitmap): Pair<Array<Point>, Float> {
+    fun detect(src: Bitmap): Pair<List<Array<Point>>, Float> {
         val x = input(src)
         val m = mirror(x)
-        val votes = ArrayList<FloatArray>(); val scores = ArrayList<Float>()
+        val all = ArrayList<FloatArray>(); val scores = ArrayList<Float>()
         for (s in sessions) {
             val (a, p) = run(s, x); val (b, _) = run(s, m)
-            if (a.size != 8 || b.size != 8) continue
+            if (a.size != 8 || b.size != 8) return Pair(emptyList(), 0f)
             // المعكوسة: يمين بيبقى شمال
             val f = floatArrayOf(1 - b[2], b[3], 1 - b[0], b[1], 1 - b[6], b[7], 1 - b[4], b[5])
-            votes.add(FloatArray(8) { (a[it] + f[it]) / 2 }); scores.add(p)
+            all.add(FloatArray(8) { (a[it] + f[it]) / 2 }); scores.add(p)
         }
-        if (votes.isEmpty()) return Pair(arrayOf(), 0f)
+        val votes = all.take(3)
         fun mid(v: List<Float>) = v.sorted()[v.size / 2]
         val m0 = FloatArray(8) { i -> mid(votes.map { it[i] }) }
-        // لو اختلفوا جامد (ورقة خارجة من الكادر مثلًا) التصويت بيقص كلام: ناخد رأي الموديل المتوازن لوحده
+        // لو اختلفوا جامد (ورقة خارجة من الكادر مثلًا) التصويت بيقص كلام: ناخد رأي الأول لوحده
         val spread = votes.maxOf { v -> (0 until 4).maxOf { k -> hypot(v[k * 2] - m0[k * 2], v[k * 2 + 1] - m0[k * 2 + 1]) } }
-        return Pair(points(if (spread > 0.18f) votes[0] else m0), mid(scores))
+        // التصويت مش شايف ورقة (مقاس غريب زي قصاصة مجلة) والمتوازن شايفها: ناخد رأيه لوحده
+        val sure = mid(scores.take(3))
+        if (sure <= 0.5f && scores[3] > 0.5f) return Pair(listOf(points(all[3])), scores[3])
+        return Pair(listOf(points(if (spread > 0.18f) votes[0] else m0), points(all[3])), sure)
     }
 }

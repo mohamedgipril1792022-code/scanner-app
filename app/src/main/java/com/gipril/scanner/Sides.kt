@@ -94,7 +94,7 @@ object Sides {
     }
 
     /** الورقة كلها بلونها: بنمشي من جوه الأركان لبره ونقف عند أي تغيّر مفاجئ. null لو الشكل مش ورقة واحدة بأربع أركان */
-    private fun sheet(im: Mat, q: Array<Point>): Array<Point>? {
+    private fun sheetMask(im: Mat, q: Array<Point>): Mat? {
         val k = 420.0 / max(im.cols(), im.rows()); val a = Mat(); Imgproc.resize(im, a, Size(), k, k, Imgproc.INTER_AREA); val w = a.cols(); val h = a.rows()
         Imgproc.morphologyEx(a, a, Imgproc.MORPH_CLOSE, Mat.ones(9, 9, CvType.CV_8U)); Imgproc.GaussianBlur(a, a, Size(3.0, 3.0), 0.0)
         Imgproc.cvtColor(a, a, Imgproc.COLOR_BGR2Lab); a.convertTo(a, CvType.CV_32F)
@@ -121,7 +121,12 @@ object Sides {
         val hist = IntArray(n); for (i in id) hist[l[i]]++; val b = hist.indices.maxByOrNull { hist[it] } ?: return null; if (b == 0) { ok.release(); return null }
         ok.put(0, 0, ByteArray(w * h) { if (l[it] == b) 1 else 0 })
         Imgproc.morphologyEx(ok, ok, Imgproc.MORPH_CLOSE, Mat.ones(15, 15, CvType.CV_8U)); Imgproc.morphologyEx(ok, ok, Imgproc.MORPH_OPEN, Mat.ones(11, 11, CvType.CV_8U))
-        val area = Core.countNonZero(ok).toDouble(); val cs = ArrayList<MatOfPoint>(); Imgproc.findContours(ok, cs, Mat(), Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE); ok.release()
+        return ok
+    }
+
+    private fun sheet(ok: Mat?, q: Array<Point>): Array<Point>? {
+        if (ok == null) return null; val w = ok.cols(); val h = ok.rows()
+        val area = Core.countNonZero(ok).toDouble(); val cs = ArrayList<MatOfPoint>(); Imgproc.findContours(ok, cs, Mat(), Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
         val big = cs.maxByOrNull { Imgproc.contourArea(it) } ?: return null
         val hi = MatOfInt(); Imgproc.convexHull(big, hi); val bp = big.toArray(); val hull = MatOfPoint2f(*hi.toArray().map { bp[it] }.toTypedArray()); val per = Imgproc.arcLength(hull, true)
         for (e in 0 until 15) {
@@ -145,7 +150,7 @@ object Sides {
             val soft = (if (blank.size + weak.size >= 2) blank else emptyList()) + (0..3).filter { it !in weak && sc[it].strong < .3 && sc[it].inA > .35 }
             if (weak.isNotEmpty() || soft.isNotEmpty()) {
                 val line = Array(4) { q0[it] to q0[(it + 1) % 4] }
-                val b = sheet(im, q0)
+                val mk = sheetMask(im, q0); val b = sheet(mk, q0); mk?.release()
                 val fb = if (b != null && quadArea(b) < 1.7 * quadArea(q0)) flat(im, b) else null
                 if (b != null && fb != null && (0..3).all { s -> if (atBorder(b, s)) return@all true; var z = 0.0; for (t in -10..10 step 2) for (g in -8..8) z = max(z, strong(fb, s, t, g * .0125)); z >= .9 }) {
                     // نغيّر الناحية اللي مش على حرف أو اللي قاصّة كلام، والباقي يفضل زي ما هو
@@ -172,8 +177,58 @@ object Sides {
             val lock = BooleanArray(4) { moved[it] || sc[it].edge >= .76 || (sc[it].edge >= .59 && sc[it].out > .4) }
             // كتابة أو برواز لازقين في الحرف: نسيب سنة أمان عشان مايتقصش منهم حاجة
             for (s in 0..3) if (lock[s] && !moved[s] && sc[s].inA > .35) q = push(q, s, if (sc[s].edge < .76 || s in soft) clear(f, s) else .011)
-            return Out(q, lock)
+            return Out(rescue(im, q, lock), lock)
         } catch (e: Throwable) { return Out(q0, BooleanArray(4)) } finally { im.release() }
+    }
+
+    /** نسخة 41: أحسن اقتراح: مجموع وضوح الحرف تحت كل ناحية، ناقص الكتابة اللازقة فيها. الأول ليه أفضلية بسيطة */
+    fun pick(rgba: Mat, c: List<Array<Point>>): Array<Point> {
+        val k = 1000.0 / max(rgba.cols(), rgba.rows()); val im = Mat(); Imgproc.resize(rgba, im, Size(), k, k, Imgproc.INTER_AREA); Imgproc.cvtColor(im, im, Imgproc.COLOR_RGBA2BGR)
+        try {
+            val v = c.mapIndexed { i, q -> val f = flat(im, q); (if (i == 0) .3 else 0.0) + (0..3).sumOf { val s = score(f, it); max(s.strong, .5 * s.fine) - s.inA - .3 * s.out - .04 * min(15, crossing(f, it)) } }
+            return c[v.indices.maxByOrNull { v[it] } ?: 0]
+        } catch (e: Throwable) { return c[0] } finally { im.release() }
+    }
+
+    /** عدد شرطات الكتابة المتصلة اللي معدّية من جوه خط القص لبره */
+    private fun crossing(f: Flatd, s: Int): Int {
+        val z = 24; val m = Mat.zeros(2 * z, S, CvType.CV_8U); m.put(0, 0, ByteArray(2 * z * S) { i -> val x = i % S; if (x in 6 until S - 6 && (f.bh[at(s, M + x, M - z + i / S)].toInt() and 255) > 15) 1 else 0 })
+        val lab = Mat(); val n = Imgproc.connectedComponents(m, lab, 8, CvType.CV_32S); val l = IntArray(2 * z * S); lab.get(0, 0, l); lab.release(); m.release()
+        val lo = IntArray(n) { 99 }; val hi = IntArray(n) { -1 }
+        for (i in l.indices) { val c = l[i]; if (c == 0) continue; val y = i / S; if (y < lo[c]) lo[c] = y; if (y > hi[c]) hi[c] = y }
+        fun cuts(row: Int): Int { var c = 0; var last = -9; for (x in 0 until S) { val v = l[row * S + x]; if (v != 0 && lo[v] <= z - 7 && hi[v] >= z + 6) { if (x - last > 3) c++; last = x } }; return c }
+        return min(cuts(z - 5), cuts(z + 4))
+    }
+
+    /**
+     * نسخة 41: ممنوع قص كلام. لو فيه كتابة معدّية من تحت خط القص والورقة نفسها مكمّلة بعده (ركن مطوي مثلًا بيضحك على النموذج)،
+     * نخرج بالناحية لحد حرف الورقة.
+     */
+    private fun rescue(im: Mat, q0: Array<Point>, lock: BooleanArray): Array<Point> {
+        var q = q0; val mk = sheetMask(im, q0) ?: return q0
+        for (s in 0..3) {
+            val f = flat(im, q)
+            val p = MatOfPoint2f(*q.map { Point(it.x * mk.cols(), it.y * mk.rows()) }.toTypedArray()); val e = M + S.toDouble(); val d = MatOfPoint2f(Point(M.toDouble(), M.toDouble()), Point(e, M.toDouble()), Point(e, e), Point(M.toDouble(), e))
+            val t = Imgproc.getPerspectiveTransform(p, d); val r = Mat(); Imgproc.warpPerspective(mk, r, t, Size(T.toDouble(), T.toDouble()), Imgproc.INTER_NEAREST); val b = ByteArray(T * T); r.get(0, 0, b); r.release(); t.release(); p.release(); d.release()
+            val ext = IntArray(S)
+            for (x in 0 until S) { var n = 0; var gap = 0; for (o in 0..(.14 * S).toInt()) { if (b[at(s, M + x, M - o)].toInt() != 0) { n = o; gap = 0 } else if (++gap > 4) break }; ext[x] = n }
+            // كتابة متصلة معدّية من جوه لبره (مش سطر جوه وسطر بره)
+            val z = 24; val m = Mat.zeros(2 * z, S, CvType.CV_8U); val mb = ByteArray(2 * z * S) { i -> val x = i % S; if (x in 6 until S - 6 && (f.bh[at(s, M + x, M - z + i / S)].toInt() and 255) > 15) 1 else 0 }; m.put(0, 0, mb)
+            val lab = Mat(); val n = Imgproc.connectedComponents(m, lab, 8, CvType.CV_32S); val l = IntArray(2 * z * S); lab.get(0, 0, l); lab.release(); m.release()
+            val lo = IntArray(n) { 99 }; val hi = IntArray(n) { -1 }
+            for (i in l.indices) { val c = l[i]; if (c == 0) continue; val y = i / S; if (y < lo[c]) lo[c] = y; if (y > hi[c]) hi[c] = y }
+            fun cuts(row: Int): Int { var c = 0; var last = -9; for (x in 0 until S) { val v = l[row * S + x]; if (v != 0 && lo[v] <= z - 7 && hi[v] >= z + 6 && ext[x] >= 5) { if (x - last > 3) c++; last = x } }; return c }
+            val cn = min(cuts(z - 5), cuts(z + 4))
+            // شرطات أقل تكفي لو الورقة مكمّلة بعد الخط بوضوح بطول الناحية كلها
+            if (cn < 6 && !(cn >= 3 && ext.sorted()[S / 2] >= .05 * S)) continue
+            // أوطى خط يغطي الورقة كلها (الطرفين مستقلين)
+            val top = ext.maxOrNull() ?: 0; if (top < 6) continue
+            var best = 1e9; var ba = 0; var bb = 0
+            for (i in 0..top + 20 step 2) for (j in 0..top + 20 step 2) { if (i + j >= best) continue; var out = 0; for (x in 0 until S) if (ext[x] > i + (j - i) * x / S.toDouble() + 1) out++; if (out < .03 * S) { best = (i + j).toDouble(); ba = i; bb = j } }
+            if (best > 1e8 || best / 2 > .12 * S) continue
+            q = push2(q, s, ba / S.toDouble() + .004, bb / S.toDouble() + .004); lock[s] = true
+        }
+        mk.release(); return q
     }
 
     /** الناحية دي على حرف الصورة نفسها (الورقة أكبر من الكادر) */
@@ -189,10 +244,12 @@ object Sides {
         return .022
     }
 
-    private fun push(q: Array<Point>, s: Int, f: Double): Array<Point> {
+    private fun push(q: Array<Point>, s: Int, f: Double) = push2(q, s, f, f)
+
+    private fun push2(q: Array<Point>, s: Int, f: Double, g: Double): Array<Point> {
         val o = Array(4) { Point(q[it].x, q[it].y) }; val i = s; val j = (s + 1) % 4; val a = (s + 3) % 4; val b = (s + 2) % 4
         o[i] = Point((q[i].x + (q[i].x - q[a].x) * f).coerceIn(0.0, 1.0), (q[i].y + (q[i].y - q[a].y) * f).coerceIn(0.0, 1.0))
-        o[j] = Point((q[j].x + (q[j].x - q[b].x) * f).coerceIn(0.0, 1.0), (q[j].y + (q[j].y - q[b].y) * f).coerceIn(0.0, 1.0)); return o
+        o[j] = Point((q[j].x + (q[j].x - q[b].x) * g).coerceIn(0.0, 1.0), (q[j].y + (q[j].y - q[b].y) * g).coerceIn(0.0, 1.0)); return o
     }
 
     private fun quadArea(q: Array<Point>): Double { var s = 0.0; for (i in 0..3) { val a = q[i]; val b = q[(i + 1) % 4]; s += a.x * b.y - b.x * a.y }; return abs(s) / 2 }

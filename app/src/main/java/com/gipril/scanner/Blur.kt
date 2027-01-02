@@ -15,7 +15,11 @@ object Blur {
     const val LIMIT = 0.17
 
     /** null = مفيش كلام كفاية نحكم عليه (صفحة فاضية أو سطور بس) */
-    fun score(bmp: Bitmap): Double? {
+    fun score(bmp: Bitmap): Double? = scan(bmp, 45, .15)
+        // نسخة 41: الهزة الجامدة بتبهّت الكلام لدرجة إنه ميتحسبش كلام، فكانت بتعدّي من غير تحذير: نعيد الفحص بحساسية أعلى
+        ?: scan(bmp, 14, .03)?.takeIf { it < .13 }
+
+    private fun scan(bmp: Bitmap, low: Int, flat: Double): Double? {
         val w = bmp.width; val h = bmp.height; val n = 160
         val cs = DoubleArray(8) { cos(it * Math.PI / 8) }; val sn = DoubleArray(8) { sin(it * Math.PI / 8) }
         val got = ArrayList<DoubleArray>(); val px = IntArray(n * n); val g = IntArray(n * n)
@@ -28,7 +32,7 @@ object Blur {
                 for (i in px.indices) { val p = px[i]; val v = ((p shr 16 and 255) * 299 + (p shr 8 and 255) * 587 + (p and 255) * 114) / 1000; g[i] = v; hist[v]++ }
                 fun pc(f: Double): Int { var c = 0; for (v in 0..255) { c += hist[v]; if (c >= f * n * n) return v }; return 255 }
                 val c = pc(.97) - pc(.02)
-                if (c < 45) continue
+                if (c < low) continue
                 // حتة كلام فعلًا؟ الكلام بيقلب بين حبر وورق مرات كتير، وحرف الورقة أو الضل بيقلب مرة أو اتنين
                 val mid = (pc(.97) + pc(.02)) / 2; var flips = 0
                 for (j in 0 until n) for (i in 1 until n) if ((g[j * n + i] < mid) != (g[j * n + i - 1] < mid)) flips++
@@ -42,7 +46,7 @@ object Blur {
                     for (d in 0 until 8) hs[d][(abs(gx * cs[d] + gy * sn[d]) * 2).toInt().coerceAtMost(511)]++
                 }
                 val r = DoubleArray(8) { d -> var k = 0; var v = 0; while (v < 511) { k += hs[d][v]; if (k >= .98 * cnt) break; v++ }; (v + .5) / 2 / c }
-                if (r.min() < .15 * r.max()) continue       // سطور كراسة أو جدول من غير كلام
+                if (r.min() < flat * r.max()) continue       // سطور كراسة أو جدول من غير كلام
                 got.add(r)
             }
             y += n

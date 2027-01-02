@@ -151,7 +151,7 @@ object Whiten {
     }
 
     /** [img] ألوان دايمًا (عشان نعرف الختم الملون من الظل)، والناتج ألوان أو رمادي */
-    fun apply(img: Mat, color: Boolean): Mat {
+    fun apply(img: Mat, color: Boolean, faint: Boolean = false): Mat {
         var bg = localPaper(img)
         var src = img
         if (!color) { val g = gray(bg); bg.release(); bg = g; src = gray(img) }
@@ -162,8 +162,9 @@ object Whiten {
         val gd = ByteArray((sg.total()).toInt()); sg.get(0, 0, gd); sg.release()
         val hist = IntArray(256); for (b in gd) hist[b.toInt() and 255]++
         var black = 0; var acc = 0
-        for (k in 0..255) { acc += hist[k]; if (acc > gd.size * 0.005) { black = k; break } }
-        val lo = min(black, 115) / 255.0
+        for (k in 0..255) { acc += hist[k]; if (acc > gd.size * (if (faint) 0.012 else 0.005)) { black = k; break } }
+        // نسخة 41: في الصورة المهزوزة الحبر نفسه باهت، فبنغمّقه أكتر
+        val lo = min(black, if (faint) 200 else 115) / 255.0
         val lut = Mat(1, 256, CvType.CV_8U)
         lut.put(0, 0, ByteArray(256) {
             val x = ((it / 255.0 - lo) / (WHITE - lo)).coerceIn(0.0, 1.0)

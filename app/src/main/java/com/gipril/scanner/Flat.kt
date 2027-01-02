@@ -231,18 +231,21 @@ object Flat {
         val rx = FloatArray(w) { it.toFloat() }
         for (y in 0 until h) { ix.put(y, 0, rx); iy.put(y, 0, FloatArray(w) { _ -> y.toFloat() }) }
         var TX = ix.clone(); var TY = iy.clone(); var cur = s0.clone(); var did = false
-        var b0 = 0.0; var table = false
+        var b0 = 0.0; var table = false; var faint = false
         for (round in 0..3) {
             val m = ink(cur); val H = curves(m); val mt = Mat(); Core.transpose(m, mt); m.release(); val V = curves(mt); mt.release()
             val m15 = ink15(cur)
             val longH = H.filter { it.len >= 150 }; val longV = V.filter { it.len >= 150 }
             if (round == 0) {
                 table = longV.size >= 1 && longH.size >= 5 && longH.sumOf { it.len } >= 2500
+                // نسخة 41: جدول حبره باهت: خطوطه متقطعة، فبنجمع كل الحتت مع أرقام وكلام الخانات
+                faint = !table && longV.size >= 3
                 b0 = if (table) bend(H) + bend(V) else tilt(textLines(m15))
                 if (!table && b0 < 0.6) { m15.release(); break }
             } else if (round == 3) { if (table && bend(H) + bend(V) > 0.9 * b0 || !table && tilt(textLines(m15)) > 0.88 * b0) did = false; m15.release(); break }
             val D: DoubleArray?; val E: DoubleArray?
             if (table) { D = solve(H, w, h, emptyList(), 1.0, numbers(m15)); E = if (longV.size >= 3) solve(V, h, w) else null }
+            else if (faint) { D = solve(H.filter { it.len >= 50 }, w, h, textLines(m15), 1.5, numbers(m15)); E = solve(V.filter { it.len >= 50 }, h, w) }
             else { D = solve(longH, w, h, textLines(m15), 6.0); E = null }
             m15.release()
             if (D == null && E == null) break
@@ -272,10 +275,77 @@ object Flat {
     }
 
     /**
+     * نسخة 41: ضل الطيّة عند الدبوس: شريط رمادي أو أسود مليان ومايل في ركن الصفحة، أو شريط أسود طويل على حرفها من اليمين أو الشمال.
+     * شرط الشيل: مليان (مش خطوط كلام)، ومفيش كتابة بينه وبين الركن أو الحرف. والحبر الغامق اللي تحته ناحية الصفحة بيفضل.
+     */
+    fun shade(g: Mat, look: Mat) {
+        val k = look.cols() / 1000.0
+        val a = Mat(); Imgproc.resize(look, a, Size(1000.0, Math.round(look.rows() / k).toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+        if (a.channels() == 3) Imgproc.cvtColor(a, a, Imgproc.COLOR_BGR2GRAY)
+        val w = a.cols(); val h = a.rows(); val G = ByteArray(w * h); a.get(0, 0, G)
+        fun lum(i: Int) = G[i].toInt() and 255
+        val kill = ByteArray(w * h); var any = false; val ends = ArrayList<IntArray>()   // طرف الطيّة اللي على حرف الورقة
+        for (pass in 0..1) {
+            val m = Mat(); Imgproc.threshold(a, m, 232.0, 255.0, Imgproc.THRESH_BINARY_INV)
+            val o = Mat(); Imgproc.morphologyEx(m, o, Imgproc.MORPH_OPEN, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, if (pass == 0) Size(7.0, 7.0) else Size(5.0, 5.0)))
+            if (pass == 1) Imgproc.morphologyEx(o, o, Imgproc.MORPH_OPEN, Mat.ones(45, 3, CvType.CV_8U))
+            else { val t = Mat(); Imgproc.morphologyEx(o, t, Imgproc.MORPH_OPEN, Mat.ones(70, 3, CvType.CV_8U)); Core.subtract(o, t, o); t.release() }   // الشريط الرأسي لوحده
+            if (pass == 0) Imgproc.morphologyEx(o, o, Imgproc.MORPH_CLOSE, Mat.ones(5, 5, CvType.CV_8U))
+            val lab = Mat(); val st = Mat(); val ce = Mat(); val n = Imgproc.connectedComponentsWithStats(o, lab, st, ce, 8, CvType.CV_32S)
+            val L = IntArray(w * h); lab.get(0, 0, L); val s0 = IntArray(n * 5); st.get(0, 0, s0)
+            m.release(); o.release(); lab.release(); st.release(); ce.release()
+            for (c in 1 until n) {
+                val x = s0[c * 5]; val y = s0[c * 5 + 1]; val cw = s0[c * 5 + 2]; val ch = s0[c * 5 + 3]; val ar = s0[c * 5 + 4]
+                val right = x + cw / 2 > w / 2
+                if (pass == 1) {
+                    if (ch < 110 || cw > 60 || ar < 4 * ch || (if (right) w - x - cw else x) > 190) continue
+                    // شريط مكمّل لطيّة الركن بس: البرواز المطبوع مابيبدأش من آخر الطيّة
+                    if (ends.none { e -> (e[0] == 1) == right && (if (right) x + cw / 2 - e[1] else e[1] - x - cw / 2) in -12..25 && (if (e[3] == 1) abs(e[2] - (y + ch)) else abs(e[2] - y)) < 120 }) continue
+                    var out = 0; for (j in y until y + ch) { if (right) for (i in x + cw + 3 until w) { if (lum(j * w + i) < 150) out++ } else for (i in 0 until x - 3) if (lum(j * w + i) < 150) out++ }
+                    if (out > 60) continue
+                    for (j in max(0, y - 8) until min(h, y + ch + 8)) for (i in max(0, x - 3) until min(w, x + cw + 3)) { kill[j * w + i] = -1 }; any = true
+                    continue
+                }
+                if (ar < 350 || cw > 330 || ch > 420) continue
+                val bottom = y + ch / 2 > h / 2
+                if ((if (right) w - x - cw else x) > 230 || (if (bottom) h - y - ch else y) > 260) continue
+                var sx = 0.0; var sy = 0.0; var xx = 0.0; var yy = 0.0; var xy = 0.0
+                for (j in y until y + ch) for (i in x until x + cw) if (L[j * w + i] == c) { sx += i; sy += j; xx += i.toDouble() * i; yy += j.toDouble() * j; xy += i.toDouble() * j }
+                val mx = sx / ar; val my = sy / ar; val vx = xx / ar - mx * mx; val vy = yy / ar - my * my; val v = xy / ar - mx * my
+                val d = Math.sqrt((vx - vy) * (vx - vy) + 4 * v * v); val len = Math.sqrt(6 * (vx + vy + d)); val wid = Math.sqrt(max(0.0, 6 * (vx + vy - d)))
+                if (len < 55 || len < 2.2 * wid || ar < .6 * len * wid) continue    // المليان بس، مش ركن برواز
+                val th = 0.5 * Math.atan2(2 * v, vx - vy); val dg = abs(Math.toDegrees(th))
+                // مايل، وميله بيقطع الركن ده بالذات
+                if (dg < 18 || dg > 80 || (v > 0) != (right != bottom)) continue
+                val ux = Math.cos(th); val uy = Math.sin(th); val cx = if (right) w - 1.0 else 0.0; val cy = if (bottom) h - 1.0 else 0.0
+                val side = Math.signum(-(cx - mx) * uy + (cy - my) * ux)
+                fun across(i: Int, j: Int) = (-(i - mx) * uy + (j - my) * ux) * side
+                fun along(i: Int, j: Int) = abs((i - mx) * ux + (j - my) * uy)
+                // كتابة بين الضل والركن: يبقى ده مش حرف الورقة
+                var out = 0; val X = if (right) max(0, x - 20) until w else 0 until min(w, x + cw + 20); val Y = if (bottom) max(0, y - 20) until h else 0 until min(h, y + ch + 20)
+                for (j in Y) for (i in X) if (L[j * w + i] != c && lum(j * w + i) < 140 && across(i, j) > wid / 2 + 4 && along(i, j) < len / 2) out++
+                if (out > 40) continue
+                var tone = 0.0; for (j in y until y + ch) for (i in x until x + cw) if (L[j * w + i] == c) tone += lum(j * w + i); val deep = if (tone / ar < 90) -.2 else .1
+                ends.add(intArrayOf(if (right) 1 else 0, if (right) x + cw else x, if (bottom) y else y + ch, if (bottom) 1 else 0))
+                for (j in Y) for (i in X) {
+                    val q = j * w + i; val ac = across(i, j); if (along(i, j) > len / 2 + 14) continue
+                    val near = (-4..4 step 2).any { b -> (-4..4 step 2).any { e -> val jj = j + b; val ii = i + e; jj in 0 until h && ii in 0 until w && L[jj * w + ii] == c } }
+                    if (ac > wid / 2 + 2 || near && (ac > wid * deep || lum(q) > 95)) { kill[q] = -1; any = true }
+                }
+            }
+            if (any) { val km = Mat(h, w, CvType.CV_8U); km.put(0, 0, kill); a.setTo(Scalar(255.0), km); km.release(); a.get(0, 0, G) } 
+        }
+        a.release(); if (!any) return
+        val km = Mat(h, w, CvType.CV_8U); km.put(0, 0, kill); Imgproc.resize(km, km, look.size(), 0.0, 0.0, Imgproc.INTER_NEAREST)
+        g.setTo(Scalar(255.0), km); look.setTo(Scalar.all(255.0), km); km.release()
+    }
+
+    /**
      * خط الطيّة عند الدبوس: خط واحد طويل ومستقيم ومايل في ركن الصفحة، ومفيش أي كتابة بينه وبين الركن.
      * [look] بيتعدّل في مكانه.
      */
     fun corner(g: Mat, look: Mat) {
+        try { shade(g, look) } catch (_: Throwable) {}
         val k = g.cols() / 1000.0
         val a = Mat(); Imgproc.resize(g, a, Size(1000.0, Math.round(g.rows() / k).toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
         val w = a.cols(); val h = a.rows(); val r = min(380, h / 2)

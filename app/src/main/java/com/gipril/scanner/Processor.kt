@@ -10,6 +10,7 @@ import org.opencv.imgcodecs.Imgcodecs
 import org.opencv.imgproc.Imgproc
 import java.io.File
 import java.util.Random
+import kotlin.math.hypot
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -235,9 +236,12 @@ object Processor {
             var cn: Array<Point>? = null
             try {
                 val (pts, score) = net.detect(bmp)
-                if (score > 0.5f && pts.size == 4) {
-                    val o = order(pts.toList())
-                    if (plausible(o, bw, bh, 0.08)) cn = refine(bmp, o)
+                if (score > 0.5f) {
+                    val c = pts.map { order(it.toList()) }.filter { plausible(it, bw, bh, 0.08) }.map { refine(bmp, it) }
+                    // نسخة 41: لو الاقتراحين مختلفين، اللي واقف على حرف ورقة حقيقي ومش قاطع كلام هو اللي يكسب
+                    cn = if (c.size < 2 || (0..3).all { hypot(c[0][it].x - c[1][it].x, c[0][it].y - c[1][it].y) < 0.012 }) c.firstOrNull() else {
+                        val m = Mat(); Utils.bitmapToMat(bmp, m); try { Sides.pick(m, c) } finally { m.release() }
+                    }
                 }
             } catch (e: Throwable) { }
             // 2) نموذج شكل الورقة
@@ -1774,6 +1778,11 @@ object Processor {
         var q = manual?.let { order(it.toList()) } ?: digital ?: detect(bmp)
         val rgba = Mat(); Utils.bitmapToMat(bmp, rgba)
         val bw = bmp.width; val bh = bmp.height
+        // نسخة 41: صورة مهزوزة جامد: الكلام بيبقى شرط مايلة بتضحك على حساب الاتجاه فكانت بتتقلب بالعرض، وباهت فكانت بتطلع شبه فاضية
+        val shaky = digital == null && try {
+            val k = 1600.0 / max(bw, bh); val b = if (k < 1) Bitmap.createScaledBitmap(bmp, (bw * k).toInt(), (bh * k).toInt(), true) else bmp
+            val v = Blur.score(b); if (b !== bmp) b.recycle(); v != null && v < .13
+        } catch (_: Throwable) { false }
         bmp.recycle()
         var lock = BooleanArray(4)
         // نسخة 22: مفيش توسيع ثابت للأركان (كان بيدخّل الورق اللي تحت)؛ بنوسّع بس الناحية اللي قاصّة كلام
@@ -1795,7 +1804,7 @@ object Processor {
         val enh = enhance(wg); wg.release()
         val sized = Mat(); Imgproc.resize(warped, sized, enh.size(), 0.0, 0.0, if (enh.cols() > warped.cols()) Imgproc.INTER_CUBIC else Imgproc.INTER_AREA); warped.release()
         val off = if (small || digital != null) null else try { Sheets.notPaper(sized) } catch (_: Throwable) { null }
-        val white = Whiten.apply(sized, color); sized.release()
+        val white = Whiten.apply(sized, color, shaky); sized.release()
         if (off != null) { enh.setTo(Scalar(255.0), off); white.setTo(Scalar.all(255.0), off); off.release() }
         var g = trim(enh, 0.006); enh.release()
         var look = trim(white, 0.006); white.release()
@@ -1809,7 +1818,7 @@ object Processor {
             val a = g.submat(r).clone(); g.release(); g = a
             val b = look.submat(r).clone(); look.release(); look = b
         }
-        val deg = rotation ?: autoRotateDeg(g, small)
+        val deg = rotation ?: if (shaky && bh > bw) 0 else autoRotateDeg(g, small)
         val rot = rotateBy(g, deg); if (rot !== g) g.release(); g = rot
         val rl = rotateBy(look, deg); if (rl !== look) look.release(); look = rl
         clean(0.03)

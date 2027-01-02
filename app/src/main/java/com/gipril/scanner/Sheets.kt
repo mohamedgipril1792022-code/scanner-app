@@ -182,6 +182,10 @@ object Sheets {
             // لازم الورقتين جنب بعض على طول: لو فيه مسافة كبيرة يبقى ميل الصفحة نفسها بيتغيّر مش ورقة تانية
             val lastFar = far.map { pos(it) }.filter { (it < best) == top }.let { if (top) it.maxOrNull() else it.minOrNull() } ?: continue
             if (abs(first - lastFar) > 0.12 * h) continue
+            // نسخة 41: ورقة مقوّسة أو متصورة بميل: سطورها ميلها بيتغيّر بالتدريج. الورقة التانية بس هي اللي ميلها بينط مرة واحدة عند الحرف
+            val fs = far.filter { (pos(it) < best) == top }.sortedBy { abs(pos(it) - lim) }.take(3); val os = own.filter { (pos(it) < best) != top && it.len > 0.12 * w }.sortedBy { abs(pos(it) - lim) }.take(3)
+            val jump = if (os.isEmpty()) 0.0 else abs(med(fs.map { it.s }) - med(os.map { it.s }))
+            if (jump < 0.1 || (if (top) lim else h - lim) > 0.2 * h) continue
             val s = 1 / pg.sc; val W = g.cols().toDouble(); val H = g.rows().toDouble()
             wipeCut(pg, own, lim, ms, top, g, look)
             val y0 = (lim - ms * w / 2) * s; val y1 = (lim + ms * w / 2) * s
@@ -244,8 +248,11 @@ object Sheets {
             // حتة كثيفة لازقة في حرف الصورة وبعيدة خالص عن سطور الصفحة: قماش أو ورقة تانية
             val rim = bx0[b] <= 6 || by0[b] <= 6 || bx1[b] >= w - 7 || by1[b] >= h - 7
             val patch = rim && cc[b] >= 40 && min(bw, bh) >= 60 && total[b] > 0.2 * area[b] && on[b] < 0.02 * total[b]
-            b > 0 && (dots || patch)
+            // نسخة 41: كلام باهت أو مهزوز بيتفتّت نقط زي السجادة: اللي جوه الصفحة ومش ناحية حرفها كلام
+            val deep = bx0[b] > .1 * w && bx1[b] < .9 * w && by0[b] > .06 * h && by1[b] < .94 * h
+            b > 0 && !deep && (dots || patch)
         }
+        if (dust.indices.sumOf { if (dust[it]) total[it] else 0 } > .3 * total.sum()) dust.fill(false)
         // خط طويل مستقيم مايل: حرف ورقة (أطول من أي شرطة بخط الإيد)
         val touch = BooleanArray(n2)
         val sx = DoubleArray(n2); val sy = DoubleArray(n2); val xx = DoubleArray(n2); val yy = DoubleArray(n2); val xy = DoubleArray(n2)
